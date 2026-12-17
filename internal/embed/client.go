@@ -72,12 +72,15 @@ func embeddingsURL(endpoint string) string {
 	return e + "/v1/embeddings"
 }
 
-// OverflowError reports that the server rejected an input for exceeding the
-// model's hard context window (llama.cpp answers such a request with HTTP 400
-// and an "exceed_context_size_error"). It is kept distinct from a generic
-// server failure so the indexer can recover by splitting the offending text
-// instead of aborting the whole backfill — a too-long message would otherwise
-// be a poison pill, re-queued and re-failed on every run. See IsOverflow.
+// OverflowError reports that the server rejected an input for being too long:
+// either it exceeds the model's hard context window (llama.cpp answers HTTP 400
+// with an "exceed_context_size_error"), or it exceeds the physical batch size
+// (HTTP 500, "is too large to process" — llama.cpp checks this before the
+// context, and forces n_batch = n_ubatch in embedding mode). It is kept
+// distinct from a generic server failure so the indexer can recover by
+// splitting the offending text instead of aborting the whole backfill — a
+// too-long message would otherwise be a poison pill, re-queued and re-failed on
+// every run. See IsOverflow.
 type OverflowError struct {
 	Status string // HTTP status line, e.g. "400 Bad Request"
 	Detail string // server message (may be truncated)
@@ -93,12 +96,20 @@ func IsOverflow(err error) bool {
 	return errors.As(err, &oe)
 }
 
-// isOverflowBody recognises the context-overflow response by llama.cpp's stable
-// error-type code, with the human-readable phrase as a fallback for other
-// OpenAI-compatible servers that word it differently.
-func isOverflowBody(body string) bool {
-	return strings.Contains(body, "exceed_context_size_error") ||
-		strings.Contains(body, "larger than the max context size")
+// isOverflowResponse recognises a too-long-input rejection. A 400 is the
+// context overflow, matched by llama.cpp's stable error-type code with the
+// human-readable phrase as a fallback for other OpenAI-compatible servers that
+// word it differently. A 500 is llama.cpp's physical-batch overflow, which has
+// no dedicated error type, so it is matched on its message.
+func isOverflowResponse(status int, body string) bool {
+	switch status {
+	case http.StatusBadRequest:
+		return strings.Contains(body, "exceed_context_size_error") ||
+			strings.Contains(body, "larger than the max context size")
+	case http.StatusInternalServerError:
+		return strings.Contains(body, "is too large to process")
+	}
+	return false
 }
 
 type embeddingRequest struct {
@@ -157,7 +168,7 @@ func (c *Client) Embed(ctx context.Context, inputs []string) ([][]float32, error
 	}
 	if resp.StatusCode != http.StatusOK {
 		msg := strings.TrimSpace(string(body))
-		overflow := resp.StatusCode == http.StatusBadRequest && isOverflowBody(msg)
+		overflow := isOverflowResponse(resp.StatusCode, msg)
 		if len(msg) > 300 {
 			msg = msg[:300] + "…"
 		}

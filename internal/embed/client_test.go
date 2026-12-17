@@ -133,6 +133,17 @@ func TestEmbedOverflowClassified(t *testing.T) {
 		t.Errorf("overflow 400 not classified: %v", err)
 	}
 
+	// ...and so must llama.cpp's physical-batch overflow, a 500 that embedding
+	// mode returns for any input longer than n_ubatch, before the context check...
+	srvBatch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"error":{"code":500,"message":"input (2281 tokens) is too large to process. increase the physical batch size (current batch size: 2048)","type":"server_error"}}`)
+	}))
+	defer srvBatch.Close()
+	if _, err := New(srvBatch.URL, "", "m", 0).Embed(context.Background(), []string{"x"}); err == nil || !IsOverflow(err) {
+		t.Errorf("physical-batch overflow 500 not classified: %v", err)
+	}
+
 	// ...but an ordinary failure (503) must not be.
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "model not loaded", http.StatusServiceUnavailable)
