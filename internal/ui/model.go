@@ -798,6 +798,11 @@ type Model struct {
 	// sit pinned at the top of the DM bucket (see combined.go).
 	combined []*combinedChannel
 
+	// hideRules are the compiled hide_messages entries; hideRevealID is the one
+	// post shown regardless, because a jump targeted it (see hidemessages.go).
+	hideRules    []hideRule
+	hideRevealID string
+
 	// localTeams are the local team tabs from config (see localteam.go).
 	// teamTabs is the team part of the tab strip once any exist: m.teams plus
 	// the local teams, sorted together by team_order. localHome maps a channel
@@ -1225,6 +1230,7 @@ func New(client *mm.Client, cfg *config.Config) Model {
 	showSQL := false
 	feedShowMuted := false
 	var combinedCfg []*combinedChannel
+	var hideRulesCfg []hideRule
 	var localTeamsCfg []*localTeam
 	mouseEnabled := true
 	attachOnDrop := true
@@ -1294,6 +1300,7 @@ func New(client *mm.Client, cfg *config.Config) Model {
 			feedShowMuted = *cfg.FeedShowMuted
 		}
 		combinedCfg = newCombinedChannels(cfg.CombinedChannels)
+		hideRulesCfg, _ = compileHideRules(cfg.HideMessages) // reported by CheckHideMessages
 		localTeamsCfg = newLocalTeams(cfg.LocalTeams)
 		if cfg.Mouse != nil {
 			mouseEnabled = *cfg.Mouse
@@ -1521,6 +1528,7 @@ func New(client *mm.Client, cfg *config.Config) Model {
 		search:              newSearchState(st != nil),
 		feed:                newFeedState(feedShowMuted),
 		combined:            combinedCfg,
+		hideRules:           hideRulesCfg,
 		localTeams:          localTeamsCfg,
 		showSQL:             showSQL,
 		sql:                 newSQLState(st != nil),
