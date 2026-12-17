@@ -141,6 +141,30 @@
       },
       "default": []
     },
+    "hide_messages": {
+      "type": "array",
+      "description": "Leave matching messages out of the transcript and the unread feed, in this client only. Within an entry every condition given must hold; at least one is required.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "author": {
+            "$ref": "#/definitions/stringList",
+            "description": "Username(s) of the sender, with or without @."
+          },
+          "message": {
+            "type": "string",
+            "description": "Go regexp the message text must match. Prefix (?i) for case-insensitive."
+          },
+          "reaction": {
+            "$ref": "#/definitions/stringList",
+            "description": "Emoji shortcode(s) the message must carry (any of them, from anyone), e.g. white_check_mark."
+          }
+        }
+      },
+      "default": []
+    },
     "local_teams": {
       "type": "array",
       "description": "Local team tabs, sorted among the real teams (team_order names them by name), gathering DMs, group DMs, channels from other teams and combined channels.",

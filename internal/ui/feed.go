@@ -427,7 +427,7 @@ func (m Model) applyFeedResults(msg feedLoadedMsg) (tea.Model, tea.Cmd) {
 	for id, name := range msg.users {
 		m.userNames[id] = name
 	}
-	entries := msg.entries
+	entries := m.dropHiddenFromFeed(msg.entries)
 	sort.SliceStable(entries, func(i, j int) bool {
 		// Muted channels sink below everything else: they're shown on request,
 		// but a chatty muted channel must not push the channels you actually
@@ -650,7 +650,7 @@ func (m *Model) removeFeedEntry(channelID string) {
 // fetching is also parked in feed.pending, since the snapshot on its way
 // back knows nothing about it.
 func (m *Model) feedAppendPosted(p *model.Post) {
-	if p == nil || p.Id == "" || p.DeleteAt != 0 || p.IsSystemMessage() {
+	if p == nil || p.Id == "" || p.DeleteAt != 0 || p.IsSystemMessage() || m.postHidden(p) {
 		return
 	}
 	// Muted channels are excluded from the feed (see buildFeed), so a live

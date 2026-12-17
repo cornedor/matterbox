@@ -474,6 +474,7 @@ func (m *Model) applyReactionEvent(ev *model.WebSocketEvent, added bool) tea.Cmd
 	}
 	if added {
 		m.addLocalReaction(r.PostId, r.UserId, r.EmojiName)
+		m.feedHideOnReaction(&r)
 		if cmd := m.gorillasReaction(&r); cmd != nil {
 			return cmd
 		}

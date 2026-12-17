@@ -540,6 +540,7 @@ func (m *Model) renderMessages() {
 	// message? Answered before the layout below overwrites msgRowStarts, and
 	// applied to the offset once the new heights are known.
 	stayAtBottom := m.msgsStayAtBottom()
+	m.settleSelection()
 
 	decorate := m.msgsClaim.bar
 	bar := selectedBarStyle.Render("▎")
@@ -552,15 +553,22 @@ func (m *Model) renderMessages() {
 	m.resolveUnreadDivider()
 	selVisStart, selVisRows, visAcc := -1, 0, 0
 	rowStarts := make([]int, len(m.posts)+1)
-	dividerDrawn := false
+	dividerDue, dividerDrawn := false, false
 	// Which posts answer another post rather than the thread as a whole. nil
 	// (nothing nested in the loaded window) is the fast path.
 	nests := m.nestInfos(m.posts, false, 0)
+	var shown *model.Post // the last post drawn, what the next one groups with
 	for i, p := range m.posts {
-		var prev *model.Post
-		if i > 0 {
-			prev = m.posts[i-1]
+		// A hidden divider anchor passes its divider on to the next shown post.
+		if p.Id != "" && p.Id == m.unreadDividerID {
+			dividerDue = true
 		}
+		if m.postHidden(p) {
+			rowStarts[i] = visAcc
+			continue
+		}
+		prev := shown
+		shown = p
 		// A divider introduces the post under it, so the post's row span starts
 		// at the divider: a click on the "new messages" rule selects the first
 		// unread message rather than the last read one above it, and landing on
@@ -577,7 +585,7 @@ func (m *Model) renderMessages() {
 			visAcc++
 		}
 		// Insert the "new messages" divider above its frozen anchor post.
-		if !dividerDrawn && p.Id != "" && p.Id == m.unreadDividerID {
+		if dividerDue && !dividerDrawn {
 			allLines = append(allLines, unreadDivider(width))
 			visAcc++
 			dividerDrawn = true
@@ -621,6 +629,10 @@ func (m *Model) renderMessages() {
 	}
 	rowStarts[len(m.posts)] = visAcc
 	m.msgRowStarts = rowStarts
+	if shown == nil {
+		allLines = []string{lipgloss.NewStyle().Foreground(dimColor).Render("all messages here are hidden by hide_messages")}
+		visAcc = postVisualRows(allLines, width)
+	}
 	m.applyTextSelHighlight(focusMessages, allLines)
 	// Hand the viewport the line slice directly: SetContent would join these
 	// into one big string only for the viewport to split them straight back.

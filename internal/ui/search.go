@@ -775,6 +775,7 @@ func (m Model) openHitChannel(hit store.SearchHit) (tea.Model, tea.Cmd) {
 			// leaving it stale drops them silently.
 			draftCmd := m.enterChannel(ch.Id, "search_hit")
 			m.posts = around
+			m.hideRevealID = hit.Match.Id
 			m.postIdx = len(around) - 1
 			for i, p := range around {
 				if p.Id == hit.Match.Id {
@@ -1321,6 +1322,8 @@ func (m *Model) jumpToPendingPost() {
 			if m.pendingJumpContext {
 				m.pendingJumpContext = false
 				m.anchorMsgSelContext = true
+			} else {
+				m.hideRevealID = p.Id
 			}
 			m.renderMessages()
 			return
