@@ -612,10 +612,15 @@ func (s *Server) listPosts(r *http.Request, ch *model.Channel) (any, error) {
 	}
 	from, to := 0, len(ids)
 	if since, _ := strconv.ParseInt(q.Get("since"), 10, 64); since > 0 {
-		for from < len(ids) && s.posts[ids[from]].UpdateAt <= since {
-			from++
+		// What changed since, wherever it stands. The deleted ones are among the
+		// posts but not in the order, as with Mattermost.
+		pl := s.postList(slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return s.posts[id].UpdateAt <= since }))
+		for _, p := range s.posts {
+			if p.ChannelId == ch.Id && p.DeleteAt > since {
+				pl.AddPost(p.Clone())
+			}
 		}
-		return s.postList(ids[from:]), nil
+		return pl, nil
 	}
 	switch before, after := q.Get("before"), q.Get("after"); {
 	case before != "":

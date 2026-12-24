@@ -43,6 +43,13 @@ type client struct {
 
 func newClient(t *testing.T) *client {
 	t.Helper()
+	return newClientVia(t, func(server string) string { return server })
+}
+
+// newClientVia lets a test come between the web server and Mattermost: via gets
+// the address of one and answers what the other is to use.
+func newClientVia(t *testing.T, via func(server string) string) *client {
+	t.Helper()
 	t.Setenv(config.DirEnv, t.TempDir())
 	up, err := demo.Start(demo.Options{})
 	if err != nil {
@@ -79,7 +86,7 @@ func newClient(t *testing.T) *client {
 		return sv
 	}
 	srv, err := New(ctx, Options{
-		Client: mm.New(up.URL, demo.Token), Config: cfg, Store: st, Keys: keys, Demo: true, Services: connect(cfg), Connect: connect, TelegramBase: up.URL + "/telegram",
+		Client: mm.New(via(up.URL), demo.Token), Config: cfg, Store: st, Keys: keys, Demo: true, Services: connect(cfg), Connect: connect, TelegramBase: up.URL + "/telegram",
 	})
 	if err != nil {
 		t.Fatal(err)

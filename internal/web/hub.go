@@ -25,6 +25,9 @@ const (
 	userBatch      = 200
 	authorsWatched = 300 // whose presence is kept current: the latest to have a message on screen
 	statusTimeout  = 15 * time.Second
+	// A call over a connection that died in a sleep has no end of its own.
+	resyncTimeout = 30 * time.Second
+	eventTimeout  = 10 * time.Second
 )
 
 // hub holds what the TUI's Model holds about the account: teams, channels,
@@ -46,6 +49,13 @@ type hub struct {
 	countedTo map[string]int64
 	people    map[string]person
 	saved     map[string]bool
+	// unknown are ids the server has no user for, so that they are asked once.
+	unknown map[string]bool
+	// swept are the channels whose deletions were caught up with since the
+	// connection was made.
+	swept map[string]bool
+	// drafts are those the server has, whole: the page knows only their text.
+	drafts map[string]*model.Draft
 	// authors are the people whose messages the browsers show, the latest last.
 	authors   []string
 	ws        *model.WebSocketClient
@@ -82,6 +92,7 @@ func newHub(s *Server) *hub {
 	return &hub{
 		s: s, out: newBroadcaster(), channels: map[string]*model.Channel{}, members: map[string]*model.ChannelMember{},
 		unread: map[string]int{}, mentions: map[string]int{}, people: map[string]person{}, saved: map[string]bool{},
+		unknown: map[string]bool{}, swept: map[string]bool{}, drafts: map[string]*model.Draft{},
 		reload:   make(chan struct{}, 1),
 		combined: newCombined(s.now().cfg.CombinedChannels), localTeams: newLocalTeams(s.now().cfg.LocalTeams),
 		groupNames: ui.GroupNames(),
@@ -188,19 +199,32 @@ func (h *hub) learn(ctx context.Context, ids []string) {
 	h.mu.RLock()
 	missing := map[string]bool{}
 	for _, id := range ids {
-		if _, known := h.people[id]; !known && id != "" {
+		if _, known := h.people[id]; !known && id != "" && !h.unknown[id] {
 			missing[id] = true
 		}
 	}
 	h.mu.RUnlock()
-	for batch := range slices.Chunk(slices.Collect(maps.Keys(missing)), userBatch) {
+	h.fetchPeople(ctx, slices.Collect(maps.Keys(missing)))
+}
+
+func (h *hub) fetchPeople(ctx context.Context, ids []string) {
+	for batch := range slices.Chunk(ids, userBatch) {
 		users, err := h.s.client.UsersByIDs(ctx, batch)
 		if err != nil {
 			h.s.log.Warn("resolve users", "error", err)
 			return
 		}
 		h.remember(users)
-		h.sendPeople(users)
+		h.mu.Lock()
+		for _, id := range batch {
+			if _, known := h.people[id]; !known {
+				h.unknown[id] = true
+			}
+		}
+		h.mu.Unlock()
+		if len(users) > 0 {
+			h.sendPeople(users)
+		}
 	}
 }
 
@@ -381,23 +405,24 @@ func (h *hub) path(channelID string) string {
 // run keeps the upstream connection open until ctx ends.
 func (h *hub) run(ctx context.Context) {
 	go h.pollLoop(ctx)
-	wait, isCurrent := reconnectFirst, true // New has just loaded the account
+	wait := reconnectFirst
 	for ctx.Err() == nil {
 		ws, err := h.s.client.DialWS()
-		if err == nil && !isCurrent {
-			// The server only replays a short gap, so read the state again.
+		if err == nil {
+			// The server only replays a short gap, so read the state again. At the
+			// start too: a message may have come since New loaded the account.
 			if err = h.resync(ctx); err != nil {
 				ws.Close()
 			}
 		}
 		if err != nil {
 			h.s.log.Warn("connect live updates", "error", err)
-			isCurrent = false
+			h.s.client.ForgetConnections()
 			sleep(ctx, wait)
 			wait = min(wait*2, reconnectMax)
 			continue
 		}
-		wait, isCurrent = reconnectFirst, false
+		wait = reconnectFirst
 		h.setWS(ws)
 		h.listen(ctx, ws)
 		h.setWS(nil)
@@ -432,9 +457,11 @@ func (h *hub) listen(ctx context.Context, ws *model.WebSocketClient) {
 				return
 			}
 			h.s.client.NoteWSEvent(ev)
-			h.handle(ctx, ev)
+			h.within(ctx, eventTimeout, func(ctx context.Context) { h.handle(ctx, ev) })
 		case <-h.reload:
-			if err := h.load(ctx); err != nil {
+			var err error
+			h.within(ctx, resyncTimeout, func(ctx context.Context) { err = h.load(ctx) })
+			if err != nil {
 				h.s.log.Warn("reload channels", "error", err)
 				continue
 			}
@@ -443,11 +470,29 @@ func (h *hub) listen(ctx context.Context, ws *model.WebSocketClient) {
 	}
 }
 
+func (h *hub) within(ctx context.Context, d time.Duration, fn func(context.Context)) {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	fn(ctx)
+}
+
 // resync reads the account again and tells the browsers to reload.
 func (h *hub) resync(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, resyncTimeout)
+	defer cancel()
 	if err := h.load(ctx); err != nil {
 		return err
 	}
+	h.mu.Lock()
+	clear(h.unknown)
+	clear(h.swept)
+	known := append(h.partnerIDs(), h.authors...)
+	h.mu.Unlock()
+	// A new name or status went by unheard. Nobody has to wait for that.
+	go h.within(context.WithoutCancel(ctx), resyncTimeout, func(ctx context.Context) {
+		slices.Sort(known)
+		h.fetchPeople(ctx, slices.Compact(known))
+	})
 	h.out.send("sidebar", h.sidebar())
 	h.out.send("resync", nil)
 	return nil

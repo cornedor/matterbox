@@ -119,6 +119,7 @@ func (h *hub) onPosted(ctx context.Context, ev *model.WebSocketEvent) {
 		return
 	}
 	h.fillFiles(ctx, p)
+	h.sweep(ctx, p.ChannelId)
 	h.cache(p)
 	mentioned, _ := decode[[]string](ev, "mentions")
 
@@ -198,6 +199,11 @@ func (h *hub) onDeleted(ctx context.Context, ev *model.WebSocketEvent) {
 	if p.DeleteAt == 0 {
 		p.DeleteAt = model.GetMillis()
 	}
+	h.dropped(ctx, p)
+}
+
+// dropped takes a deleted message out of the cache and off the pages.
+func (h *hub) dropped(ctx context.Context, p *model.Post) {
 	if h.s.store != nil {
 		if err := h.s.store.Delete(p); err != nil {
 			h.s.log.Warn("cache deletion", "post", p.Id, "error", err)
@@ -205,6 +211,42 @@ func (h *hub) onDeleted(ctx context.Context, ev *model.WebSocketEvent) {
 	}
 	store.StripTombstoneContent(p)
 	h.out.send("post_deleted", h.s.view(ctx, p))
+}
+
+// sweep removes the messages of a channel that were deleted while nobody
+// listened, once per connection. Only the messages since a moment come with the
+// deleted ones, and that moment is the newest change in the cache: so it goes
+// before anything newer is put there.
+func (h *hub) sweep(ctx context.Context, channelID string) {
+	if h.s.store == nil {
+		return
+	}
+	h.mu.Lock()
+	isDone := h.swept[channelID]
+	h.swept[channelID] = true
+	h.mu.Unlock()
+	if isDone {
+		return
+	}
+	since, err := h.s.store.MaxUpdateAt(channelID)
+	if err != nil || since == 0 {
+		return // nothing is kept of it
+	}
+	go h.within(context.WithoutCancel(ctx), resyncTimeout, func(ctx context.Context) {
+		pl, err := h.s.client.PostsSince(ctx, channelID, since)
+		if err != nil {
+			h.s.log.Warn("catch up with deletions", "channel", channelID, "error", err)
+			h.mu.Lock()
+			delete(h.swept, channelID)
+			h.mu.Unlock()
+			return
+		}
+		for _, p := range pl.Posts {
+			if p.DeleteAt != 0 {
+				h.dropped(ctx, p)
+			}
+		}
+	})
 }
 
 func (h *hub) onReaction(ctx context.Context, ev *model.WebSocketEvent) {
@@ -397,8 +439,13 @@ func (h *hub) onDraft(ev *model.WebSocketEvent, deleted bool) {
 		return
 	}
 	v := draftView{ChannelID: d.ChannelId, RootID: d.RootId, Message: safeterm.Text(d.Message), UpdateAt: d.UpdateAt}
+	h.mu.Lock()
 	if deleted {
 		v.Message = ""
+		delete(h.drafts, draftKey(d.ChannelId, d.RootId))
+	} else {
+		h.drafts[draftKey(d.ChannelId, d.RootId)] = &d
 	}
+	h.mu.Unlock()
 	h.out.send("draft", v)
 }

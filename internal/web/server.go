@@ -104,6 +104,7 @@ type Server struct {
 	typingMu sync.Mutex
 	adoptMu  sync.Mutex
 	launch   launchCode
+	done     <-chan struct{} // closed when the server stops
 	asked    conversations
 }
 
@@ -113,7 +114,7 @@ func New(ctx context.Context, opt Options) (*Server, error) {
 	if opt.Log == nil {
 		opt.Log = slog.New(slog.DiscardHandler)
 	}
-	s := &Server{opt: opt, client: opt.Client, store: opt.Store, log: opt.Log, mux: http.NewServeMux(), files: newFileCache()}
+	s := &Server{opt: opt, client: opt.Client, store: opt.Store, log: opt.Log, mux: http.NewServeMux(), files: newFileCache(), done: ctx.Done()}
 	s.live.Store(newSetup(opt.Config, opt.Services, opt.Keys))
 	s.hub = newHub(s)
 	s.render = newRenderer(s)

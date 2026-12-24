@@ -69,6 +69,9 @@ func (s *Server) adopt() error {
 	}
 	next := newSetup(cfg, sv, keys)
 	s.live.Store(next)
+	if !reflect.DeepEqual(old.cfg.Jira, cfg.Jira) {
+		s.render.forget() // which keys are links
+	}
 	s.hub.mu.Lock()
 	s.hub.combined, s.hub.localTeams = newCombined(cfg.CombinedChannels), newLocalTeams(cfg.LocalTeams)
 	s.hub.mu.Unlock()

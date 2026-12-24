@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"container/list"
+	"context"
 	"image/color"
 	"image/png"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"golang.org/x/sync/singleflight"
 
 	"matterbox/internal/emoji"
 	"matterbox/internal/safeterm"
@@ -24,7 +26,9 @@ import (
 
 const (
 	fileCacheBytes = 256 << 20
-	maxCached      = fileCacheBytes / 4 // a larger file is passed on instead
+	maxCached      = fileCacheBytes / 4
+	maxWhole       = 8 << 20 // a larger file is passed on as it comes in
+	fileTimeout    = 2 * time.Minute
 	maxUpload      = 100 << 20
 	modelPixels    = 1000
 	fileCaching    = "private, max-age=31536000, immutable" // a file id never changes content
@@ -131,7 +135,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 		// A sandboxed document can't load the browser's PDF viewer.
 		h.Set("Content-Security-Policy", "default-src 'none'; object-src 'self'; plugin-types application/pdf; style-src 'unsafe-inline'")
 	}
-	if info.Size > maxCached {
+	if info.Size > maxWhole {
 		s.passFile(w, r, id)
 		return
 	}
@@ -165,7 +169,12 @@ func (s *Server) passFile(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func (s *Server) fileBytes(r *http.Request, id string) ([]byte, error) {
-	return s.files.get("file:"+id, func() ([]byte, error) { return s.client.DownloadFile(r.Context(), id) })
+	return s.files.get("file:"+id, func() ([]byte, error) {
+		// Others may be waiting for it, so it goes on when this browser leaves.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), fileTimeout)
+		defer cancel()
+		return s.client.DownloadFile(ctx, id)
+	})
 }
 
 func (s *Server) servePreview(w http.ResponseWriter, r *http.Request) {
@@ -278,6 +287,8 @@ type fileCache struct {
 	size  int
 	order *list.List // of *cachedFile, most recent first
 	byKey map[string]*list.Element
+	// loading makes one download of what several ask for at once.
+	loading singleflight.Group
 }
 
 type cachedFile struct {
@@ -297,7 +308,8 @@ func (c *fileCache) get(key string, load func() ([]byte, error)) ([]byte, error)
 		return el.Value.(*cachedFile).data, nil
 	}
 	c.mu.Unlock()
-	data, err := load()
+	got, err, _ := c.loading.Do(key, func() (any, error) { return load() })
+	data, _ := got.([]byte)
 	if err != nil || len(data) > maxCached {
 		return data, err
 	}

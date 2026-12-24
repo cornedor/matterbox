@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"golang.org/x/sync/errgroup"
 
 	"matterbox/internal/effects"
 	"matterbox/internal/mm"
@@ -119,6 +121,9 @@ func (s *Server) composed(name, args string) (text string, ok bool, err error) {
 	return "", false, nil
 }
 
+// draftsWait is how long the first answer waits for the drafts.
+const draftsWait = 2 * time.Second
+
 type draftView struct {
 	ChannelID string `json:"channel_id"`
 	RootID    string `json:"root_id,omitempty"`
@@ -126,29 +131,65 @@ type draftView struct {
 	UpdateAt  int64  `json:"update_at,omitempty"`
 }
 
-// drafts reads the unsent messages the server keeps for the user.
+func draftKey(channelID, rootID string) string { return channelID + ":" + rootID }
+
+// drafts reads the unsent messages the server keeps for the user. When that
+// fails or takes long the answer is nil, which the page takes for "not known":
+// it gets them later, in an event.
 func (s *Server) drafts(ctx context.Context) []draftView {
+	got := make(chan []draftView, 1)
+	go s.hub.within(context.WithoutCancel(ctx), resyncTimeout, func(ctx context.Context) {
+		list, err := s.loadDrafts(ctx)
+		if err != nil {
+			s.log.Warn("load drafts", "error", err)
+		}
+		got <- list
+	})
+	select {
+	case list := <-got:
+		return list
+	case <-time.After(draftsWait):
+		go func() {
+			if list := <-got; list != nil {
+				s.hub.out.send("drafts", list)
+			}
+		}()
+		return nil
+	}
+}
+
+func (s *Server) loadDrafts(ctx context.Context) ([]draftView, error) {
 	s.hub.mu.RLock()
 	me, teams := s.hub.me.Id, slices.Clone(s.hub.teams)
 	s.hub.mu.RUnlock()
+	lists := make([][]*model.Draft, len(teams))
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(upstreamCalls)
+	for i, t := range teams {
+		g.Go(func() (err error) {
+			lists[i], err = s.client.GetDrafts(ctx, me, t.Id)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
 	out := []draftView{}
-	seen := map[string]bool{}
-	for _, t := range teams {
-		ds, err := s.client.GetDrafts(ctx, me, t.Id)
-		if err != nil {
-			s.log.Warn("load drafts", "team", t.Id, "error", err)
-			continue
+	known := map[string]*model.Draft{}
+	for _, d := range slices.Concat(lists...) {
+		key := draftKey(d.ChannelId, d.RootId)
+		if known[key] != nil {
+			continue // a DM's draft comes back under every team
 		}
-		for _, d := range ds {
-			key := d.ChannelId + ":" + d.RootId
-			if strings.TrimSpace(d.Message) == "" || seen[key] {
-				continue
-			}
-			seen[key] = true // a DM's draft comes back under every team
+		known[key] = d
+		if strings.TrimSpace(d.Message) != "" {
 			out = append(out, draftView{ChannelID: d.ChannelId, RootID: d.RootId, Message: d.Message, UpdateAt: d.UpdateAt})
 		}
 	}
-	return out
+	s.hub.mu.Lock()
+	s.hub.drafts = known
+	s.hub.mu.Unlock()
+	return out, nil
 }
 
 func (s *Server) putDraft(r *http.Request) (any, error) {
@@ -156,11 +197,32 @@ func (s *Server) putDraft(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(in.Message) == "" {
-		return nil, s.client.DeleteDraft(r.Context(), s.hub.self().Id, in.ChannelID, in.RootID)
+	key := draftKey(in.ChannelID, in.RootID)
+	s.hub.mu.RLock()
+	old := s.hub.drafts[key]
+	s.hub.mu.RUnlock()
+	// Files and a priority that another client gave it are not shown here, but
+	// saving the text must not take them away.
+	next := &model.Draft{ChannelId: in.ChannelID, RootId: in.RootID, Message: in.Message}
+	if old != nil {
+		next.FileIds, next.Priority, next.Props = old.FileIds, old.Priority, old.Props
 	}
-	_, err = s.client.UpsertDraft(r.Context(), in.ChannelID, in.RootID, in.Message, nil)
-	return nil, err
+	if strings.TrimSpace(in.Message) == "" && len(next.FileIds) == 0 {
+		if err := s.client.DeleteDraft(r.Context(), s.hub.self().Id, in.ChannelID, in.RootID); err != nil {
+			return nil, err
+		}
+		next = nil
+	} else if _, err := s.client.SaveDraft(r.Context(), next); err != nil {
+		return nil, err
+	}
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	if next == nil {
+		delete(s.hub.drafts, key)
+	} else {
+		s.hub.drafts[key] = next
+	}
+	return nil, nil
 }
 
 type textBody struct {

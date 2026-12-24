@@ -272,16 +272,17 @@ export class Transcript {
     if (isTop && this.list.moreBefore) this.loadMore('before')();
     if (isEnd && this.list.moreAfter) this.loadMore('after')();
   }
-  // anchor is the row to keep in place: the first that starts on screen, for the one above it may get another height (it
-  // loses its name when what came before it turns out to be from the same person).
+  // anchor is the row to keep in place: the first that starts on screen, but not the first there is when it can be another.
+  // That one loses its name, and so its height, when what is loaded above it turns out to be from the same person.
   anchor() {
     const { top, bottom } = this.el.getBoundingClientRect();
-    let cut = null;
+    let cut = null, isFirst = true;
     for (const el of this.inner.children) {
       if (!el.dataset.id) continue;
       const r = el.getBoundingClientRect(), it = { id: el.dataset.id, offset: r.top - top };
-      if (r.top >= top) return r.top < bottom || !cut ? it : cut;
+      if (r.top >= top && !isFirst) return r.top < bottom || !cut ? it : cut;
       if (r.bottom > top) cut = it;
+      isFirst = false;
     }
     return cut;
   }
