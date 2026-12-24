@@ -22,6 +22,7 @@ require (
 	github.com/rivo/uniseg v0.4.7
 	github.com/spf13/cobra v1.10.2
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
+	github.com/wyatt915/treeblood v0.1.16
 	github.com/yuin/goldmark v1.7.17
 	golang.org/x/image v0.45.0
 	golang.org/x/net v0.60.0

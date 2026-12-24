@@ -64,11 +64,13 @@ func newRenderer(s *Server) *renderer {
 		util.Prioritized(parser.NewCodeBlockParser(), 500),
 		util.Prioritized(parser.NewATXHeadingParser(), 600),
 		util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
+		util.Prioritized(formulaBlocks{}, 750),
 		util.Prioritized(parser.NewBlockquoteParser(), 800),
 		util.Prioritized(parser.NewParagraphParser(), 1000),
 	}
 	inlines := []util.PrioritizedValue{
 		util.Prioritized(parser.NewCodeSpanParser(), 100),
+		util.Prioritized(formulaInlines{}, 150),
 		util.Prioritized(parser.NewLinkParser(), 200),
 		util.Prioritized(parser.NewAutoLinkParser(), 300),
 		util.Prioritized(parser.NewEmphasisParser(), 500),
@@ -79,7 +81,7 @@ func newRenderer(s *Server) *renderer {
 		md: goldmark.New(
 			goldmark.WithParser(p),
 			goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.Linkify, extension.TaskList),
-			goldmark.WithRendererOptions(gmhtml.WithHardWraps(), gmrender.WithNodeRenderers(util.Prioritized(codeRenderer{}, 100))),
+			goldmark.WithRendererOptions(gmhtml.WithHardWraps(), gmrender.WithNodeRenderers(util.Prioritized(codeRenderer{}, 100), util.Prioritized(formulaRenderer{}, 100))),
 		),
 	}
 }
@@ -106,8 +108,18 @@ func renderCode(w util.BufWriter, src []byte, n ast.Node, entering bool) (ast.Wa
 	if f, ok := n.(*ast.FencedCodeBlock); ok {
 		lang = string(f.Language(src))
 	}
-	fmt.Fprintf(w, `<div class="code" data-lang="%s"><pre class="chroma"><code>%s</code></pre></div>`, html.EscapeString(lang), highlight(code.String(), lang))
+	if lang == "latex" || lang == "tex" {
+		if out, err := formula(code.String(), true); err == nil {
+			_, _ = w.WriteString(out)
+			return ast.WalkSkipChildren, nil
+		}
+	}
+	_, _ = w.WriteString(codeBlock(code.String(), lang))
 	return ast.WalkSkipChildren, nil
+}
+
+func codeBlock(code, lang string) string {
+	return fmt.Sprintf(`<div class="code" data-lang="%s"><pre class="chroma"><code>%s</code></pre></div>`, html.EscapeString(lang), highlight(code, lang))
 }
 
 var codeFormatter = chromahtml.New(chromahtml.WithClasses(true), chromahtml.PreventSurroundingPre(true))
@@ -304,7 +316,7 @@ func (d *decorator) enter(name string, closing bool) {
 	switch name {
 	case "a":
 		d.links += step
-	case "code", "pre":
+	case "code", "pre", "math":
 		d.code += step
 	}
 }
