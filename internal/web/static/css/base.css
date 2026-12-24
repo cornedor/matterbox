@@ -40,6 +40,10 @@ h1,h2,h3 { margin: 0 0 .4em; line-height: 1.25; } h2 { font-size: 1.25em; } h3 {
 html[data-btn-keys="hide"] .btn-key { display: none; }
 .input, select.input, textarea.input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: .357rem .571rem; width: 100%; }
 .input:focus { border-color: var(--accent); outline: none; }
+::placeholder { color: var(--fg-3); opacity: 1; }
+/* WebKit draws a list, and the button that empties a search, as the desktop's widgets: other sizes, and light in the dark */
+select.input { -webkit-appearance: none; appearance: none; padding-right: 1.714rem; text-overflow: ellipsis; background-image: linear-gradient(45deg, transparent 50%, var(--fg-2) 50%), linear-gradient(-45deg, transparent 50%, var(--fg-2) 50%); background-size: .357rem .357rem; background-position: right .929rem center, right .571rem center; background-repeat: no-repeat; }
+input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; -webkit-mask: none; mask: none; width: 1rem; height: 1rem; margin-left: .357rem; cursor: pointer; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / contain no-repeat; }
 kbd { font-size: .85em; background: var(--bg-3); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: calc(var(--radius) * .67); padding: 0 .357rem; color: var(--fg-2); }
 .row { display: flex; gap: var(--pad); align-items: center; } .row.end { justify-content: flex-end; margin-top: var(--pad); }
 .spacer { flex: 1; }
@@ -68,13 +72,13 @@ kbd { font-size: .85em; background: var(--bg-3); border: 1px solid var(--border)
 .help { columns: 2 20rem; } .help section { break-inside: avoid; margin-bottom: 1rem; } .help dl { display: grid; grid-template-columns: auto 1fr; gap: .214rem .857rem; margin: 0; } .help dt { white-space: nowrap; } .help dd { margin: 0; color: var(--fg-2); min-width: 0; } .help-head { margin-bottom: 1rem; } .help dt kbd + kbd { margin-left: .214rem; }
 #toasts { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: .429rem; z-index: 200; align-items: center; pointer-events: none; }
 .toast { pointer-events: auto; background: var(--fg); color: var(--bg); padding: .5rem 1rem; border-radius: var(--radius-l); box-shadow: var(--shadow); display: flex; gap: .714rem; align-items: center; animation: fade .12s ease-out; }
-.toast.err { background: var(--err); color: #fff; } .toast.ok { background: var(--ok); color: #fff; } .toast .btn.link { color: inherit; text-decoration: underline; }
+.toast.err { background: var(--err); color: light-dark(#fff, #111); } .toast.ok { background: var(--ok); color: light-dark(#fff, #111); } .toast .btn.link { color: inherit; text-decoration: underline; }
 @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 /* context menu at the pointer (lib/ctxmenu.js) */
 .ctx { position: fixed; z-index: 1000; min-width: 13rem; max-width: 24rem; max-height: 70vh; overflow: auto; padding: .286rem 0; background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-l); box-shadow: var(--shadow); font-size: .93em; outline: none; }
-.ctx-item { display: flex; align-items: center; gap: .429rem; padding: .357rem .714rem .357rem .429rem; cursor: default; user-select: none; }
+.ctx-item { display: flex; align-items: center; gap: .429rem; padding: .357rem .714rem .357rem .429rem; cursor: default; -webkit-user-select: none; user-select: none; }
 .ctx-item.sel { background: var(--accent-bg); }
 .ctx-item.off { color: var(--fg-3); }
 .ctx-check { width: 1.143rem; flex: none; text-align: center; color: var(--accent); }

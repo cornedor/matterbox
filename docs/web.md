@@ -23,6 +23,9 @@ arguments. After that first visit the browser keeps a cookie. The
 token is in `web_token` in the config directory (mode `0600`) and stays the same between
 runs; delete the file for a new one.
 
+Live messages come over a WebSocket. When a proxy in front of the page doesn't pass those on, the page
+uses an ordinary stream instead; a browser then has room for about five open tabs.
+
 To open it from another machine, a phone for example, it needs TLS:
 
 ```sh
@@ -37,9 +40,19 @@ matterbox web --addr 0.0.0.0:8485 --remote --cert host.pem --key host.key --host
 | `--no-open` | off | print the URL, don't open the browser |
 | `--demo` | off | the made-up company |
 
+## The welcome tour
+
+The first time you open the page a small window shows what is there: the feed, search, the box of
+`ctrl+p`, tickets and merge requests, themes and looks, and panels. The examples in it are made up;
+the themes and looks in it are the real ones. A feature that comes with an update is announced by a
+notice in the corner, which opens the same window on just that feature. "Welcome tour" in the
+command palette opens it again. What you have seen is kept in `web_prefs.json` in the config
+directory, so it doesn't come back in another browser.
+
 ## Looks
 
-`ctrl+,` opens the settings, with an example conversation that follows every change.
+"Messages" in the [settings](#settings) (`ctrl+,`) has an example conversation that follows every
+change.
 
 A look sets everything about the messages at once: Matterbox (the standard one), Terminal
 (dense rows, a colour per person), Messenger (bubbles, your own on the right) or Reader (one
@@ -135,15 +148,70 @@ right-click menu or an entry in the command palette (`f1`).
 `ctrl+p` goes to a channel or person. In the same box `>` lists commands, `/` searches
 messages, and a question ending in `?` goes to the model when AI search is set up.
 
-## What config.yaml still decides
+## Search
 
-Combined channels, local teams, Jira, GitLab, GitHub, summaries, AI search, grammar
-checking, keybindings, `mark_read_delay` and the other behaviour keys work as described in
-[configuration](config.md). Restart `matterbox web` after a change.
+Search looks through the messages in the cache. A word matches the start of a word, and all of them
+have to be in the message. These narrow it down:
+
+| | |
+|---|---|
+| `"exact words"` | these words next to each other |
+| `-word`, `-"exact words"` | not with this in it |
+| `from:robin`, `from:me` | written by one person; repeat it for more |
+| `in:builds`, `team:harbor` | in a channel, in a team |
+| `after:2026-01-31`, `before:…`, `on:…` | later than, earlier than or on a day; `today` and `yesterday` work too |
+
+With only a person or a day you get their latest messages. A `~` in front searches by meaning, when
+that is set up.
+
+## Settings
+
+`ctrl+,` opens them. There is a page per subject, `[` and `]` turn the pages, and the field at the
+top finds a setting on any of them. `j` and `k` move, `h` and `l` change, `Delete` puts the default
+back.
+
+How it looks is kept in `web_prefs.json`, for every browser. The rest is [`config.yaml`](config.md),
+which the terminal and the daemon read too: a change is written there, with your comments left
+alone, and works at once in the browser. What can only be written by hand is `server_url` and the
+terminal colours under `theme:`.
+
+### Keys
+
+Press the plus next to an action and then the key you want. A key that something else has already
+is refused, and says what has it.
+
+### Connections
+
+Jira, GitLab, GitHub, Telegram, a chat model, search by meaning, LanguageTool and Giphy each have a
+guide: where to find what it needs, a try before anything is saved, and what to pick from after
+that, like the projects of your Jira or the chat of your Telegram bot. The addresses of Jira and
+GitLab are found in the messages you have.
+
+A saved token is never shown again. It belongs to the address it was saved with: with another
+address the page asks for the token of that one. A token from a variable or from `glab` or `gh` is
+used and named, not copied. So with `glab auth login` done for your GitLab, the address is all you
+fill in; choose Token when `glab` asks how, a sign-in through its browser page doesn't work here.
+
+### Your phone
+
+What [`matterbox listen`](config.md#the-listen-daemon) sends to Telegram and when: mentions, direct
+messages, quiet hours. The page tells whether the daemon runs and has the command to start it; it
+doesn't start it for you.
+
+### Rules
+
+The [rules](rules.md) of the daemon, in the order they are tried. Turn one off, drag it to another
+place, or start from an example. The editor tells in words what a rule does, whether it can run,
+and which of your last messages it would have fired on; "Try a message" under the list shows what
+every rule does with a message you make up. Trying never runs an action. "Make a rule for messages
+like this" in the menu of a message starts one from it.
+
+A rule that runs a program or calls a webhook asks for a yes when you save it. With `--remote` the
+page can't write such a rule at all: put it in `config.yaml`.
 
 ## Not in the browser
 
-- The games, the typing animation and the welcome screen.
+- The games and the typing animation.
 - What only makes sense in a terminal: image protocols, mouse capture, suspending, the
   terminal colour themes under `theme:`.
-- The `listen` daemon and its rules run on their own, as before.
+- The `listen` daemon runs on its own; the browser only tells it to read the rules again.

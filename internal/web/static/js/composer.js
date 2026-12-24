@@ -27,6 +27,10 @@ const FORMATS = [
   { icon: 'quote', title: 'Quote', line: '> ' }, { icon: 'list', title: 'List', line: '- ' }, { icon: 'list-ordered', title: 'Numbered list', line: '1. ' },
 ];
 
+const percent = f => Math.round(f.progress * 100) + '%';
+// Where the browser sizes a field by its text itself (css/chat.css), measuring it on every key is lost time.
+const SIZES_ITSELF = CSS.supports('field-sizing', 'content');
+
 export class Composer {
   constructor({ channel, root = '', placeholder, onPending, onSent, onLeave }) {
     Object.assign(this, { channel, root, onPending, onSent, onLeave, files: [], editing: null, parent: null, busy: false, matches: [], typedAt: 0, isGone: false, off: [] });
@@ -44,7 +48,7 @@ export class Composer {
     this.saveDraft = debounce(() => this.putDraft(), DRAFT_MS);
     this.check = debounce(() => this.grammar(), GRAMMAR_MS);
     this.field.value = this.sentDraft = store.draft(channel, root);
-    this.off.push(bus.on('draft', d => { if (d.fresh && d.channel_id === channel && (d.root_id || '') === root && this.isUntouched && document.activeElement !== this.field) { this.sentDraft = d.message; this.setText(d.message); } }));
+    this.off.push(bus.on('draft', d => { if (d.fresh && d.channel_id === channel && (d.root_id || '') === root && this.isUntouched && !(document.hasFocus() && document.activeElement === this.field)) { this.sentDraft = d.message; this.setText(d.message); } }));
     this.off.push(onPageLeave(() => this.putDraft()));
     this.off.push(bus.on('prefs', p => { if (p.key === 'format.bar') this.el.classList.toggle('no-format', p.value === 'hide'); }));
     this.el.classList.toggle('no-format', prefs.get('format.bar') === 'hide');
@@ -75,6 +79,7 @@ export class Composer {
   setText(t) { this.field.value = t; this.matches = []; this.paintMatches(); this.grow(); this.refresh(); }
   focus() { this.field.focus(); }
   grow() {
+    if (SIZES_ITSELF) return;
     this.field.style.height = 'auto';
     this.field.style.height = this.field.scrollHeight + 'px';
   }
@@ -154,8 +159,9 @@ export class Composer {
     const { selectionStart: a, selectionEnd: b } = this.field, name = await pickEmoji(at);
     if (name) this.insert(a, b, ':' + name + ': ');
   }
+  showField() { this.view.hidden = true; this.field.parentNode.hidden = false; }
   async togglePreview() {
-    if (!this.view.hidden) { this.view.hidden = true; this.field.parentNode.hidden = false; this.focus(); return; }
+    if (!this.view.hidden) { this.showField(); this.focus(); return; }
     try {
       const { html } = await api.post('/preview', { text: this.text });
       this.view.replaceChildren(html ? content(html) : h('span.dim', 'Nothing to preview'));
@@ -204,7 +210,8 @@ export class Composer {
     if (!IMPROVED.test(t)) return;
     e.preventDefault();
     const r = await api.post('/paste', { text: t }).catch(() => ({ text: t }));
-    this.insertAtCaret(r.text);
+    // The page may have moved on meanwhile; typing now would go to the field that has the focus.
+    if (this.isGone) this.putBack({ text: r.text, files: [], parent: null }, true); else this.insertAtCaret(r.text);
   }
   addFiles(list) {
     const room = MAX_FILES - this.files.length;
@@ -213,10 +220,11 @@ export class Composer {
   }
   async upload(f) {
     f.field = this; // the one showing it, which may be another by the time it is up
-    this.files.push(f);
+    if (!this.files.includes(f)) this.files.push(f);
+    Object.assign(f, { error: '', progress: 0 });
     this.paintFiles();
     try {
-      f.view = await api.upload('/channels/' + encodeURIComponent(this.channel) + '/files?name=' + encodeURIComponent(f.name), f.file, p => { f.progress = p; f.field.paintFiles(); });
+      f.view = await api.upload('/channels/' + encodeURIComponent(this.channel) + '/files?name=' + encodeURIComponent(f.name), f.file, p => { f.progress = p; if (f.said) f.said.textContent = percent(f); }); // the rest of the row stays: a button made again can't be clicked
     } catch (e) { f.error = e.message; }
     f.field.paintFiles();
   }
@@ -224,7 +232,8 @@ export class Composer {
     this.chips.hidden = !this.files.length;
     this.chips.replaceChildren(...this.files.map(f => h('div.cm-file' + (f.error ? '.err' : ''), { title: f.error || f.name },
       f.file && f.file.type.startsWith('image/') ? h('img', { src: f.url || (f.url = URL.createObjectURL(f.file)), alt: '' }) : icon(FILE_ICONS[f.view ? f.view.kind : 'file'] || 'file'),
-      h('span.file-name', f.name), h('span.dim', f.error || (f.view ? bytes(f.view.size) : Math.round(f.progress * 100) + '%')),
+      h('span.file-name', f.name), f.said = h('span.dim', f.error || (f.view ? bytes(f.view.size) : percent(f))),
+      f.error && f.file && h('button.btn.ghost.sq', { type: 'button', title: 'Try again', 'aria-label': 'Try again', onclick: () => { this.upload(f); this.focus(); } }, icon('refresh-cw')),
       h('button.btn.ghost.sq', { type: 'button', title: 'Remove', onclick: () => this.dropFile(f) }, icon('x')))));
     this.refresh();
   }
@@ -235,8 +244,16 @@ export class Composer {
     this.focus();
   }
 
+  // lock closes the field for good, and says why.
+  lock(why) {
+    if (this.editing) this.cancel();
+    this.field.disabled = this.sendButton.disabled = this.busy = true;
+    this.field.placeholder = why;
+  }
+
   // ---- answering and editing
   replyTo(p) {
+    this.showField();
     if (this.editing) this.cancel();
     this.showParent(p);
     this.focus();
@@ -246,6 +263,7 @@ export class Composer {
     this.setBanner(['reply', 'Replying to ', h('b', '@' + p.user), h('span.cm-quote', snippet(p))]);
   }
   edit(p) {
+    this.showField();
     if (!this.editing) this.kept = this.text;
     this.editing = p;
     this.setText(p.source || p.text);
@@ -269,7 +287,8 @@ export class Composer {
   async send() {
     if (this.sendButton.disabled) return;
     const text = this.text.replace(/\s+$/, '');
-    if (!this.view.hidden) await this.togglePreview();
+    if (this.files.some(f => f.error)) { app.ui.toast('A file could not be uploaded: try it again, or remove it', { kind: 'err' }); return; }
+    if (!this.view.hidden) { this.showField(); this.focus(); }
     if (this.editing) { await this.saveEdit(text); return; }
     const ids = this.files.filter(f => f.view).map(f => f.view.id), body = { message: text, root_id: this.root, parent_id: this.parent && this.parent.id !== this.root ? this.parent.id : '', file_ids: ids };
     if (text.startsWith('/') && !ids.length) { await this.command(text, body); return; }
@@ -291,19 +310,20 @@ export class Composer {
     try {
       const p = await api.post('/channels/' + encodeURIComponent(this.channel) + '/posts', body);
       this.onSent(pending, p);
+      for (const f of kept.files) if (f.url) URL.revokeObjectURL(f.url);
     } catch (e) {
       this.onSent(pending, null);
       this.putBack(kept);
       app.ui.toast('Not sent: ' + e.message, { kind: 'err' });
     }
   }
-  // putBack returns an unsent message to the field, above what was typed since.
-  putBack({ text, files, parent }) {
+  // putBack returns an unsent message to the field, above what was typed since, or below it.
+  putBack({ text, files, parent }, isBelow = false) {
     if (this.isGone) {
       const open = [app.composer, app.panel.kind === 'thread' && app.panel.view.composer].find(c => c && c.channel === this.channel && c.root === this.root);
-      if (open) { open.putBack({ text, files: files.map(f => Object.assign(f, { field: open })), parent }); return; }
+      if (open) { open.putBack({ text, files: files.map(f => Object.assign(f, { field: open })), parent }, isBelow); return; }
     }
-    const before = this.isGone ? store.draft(this.channel, this.root) : this.editing ? this.kept : this.text, all = [text, before].filter(Boolean).join('\n');
+    const before = this.isGone ? store.draft(this.channel, this.root) : this.editing ? this.kept : this.text, all = (isBelow ? [before, text] : [text, before]).filter(Boolean).join('\n');
     if (this.isGone) store.keepFiles(this.channel, this.root, files); else this.files = [...files, ...this.files];
     this.paintFiles();
     if (this.editing) { this.kept = all; return; }
@@ -316,25 +336,27 @@ export class Composer {
     this.refresh();
     try {
       if (await slash(text, this)) return;
+    } catch (e) { app.ui.errToast(e); return; } finally { this.busy = false; this.refresh(); }
+    // The field is free for the next message; a command that failed comes back.
+    const kept = { text, files: [], parent: this.parent };
+    this.reset();
+    try {
       expectDialog();
       const r = await api.post('/channels/' + encodeURIComponent(this.channel) + '/command', body);
-      this.reset();
       if (r.post) this.onSent(null, r.post);
       if (r.text) app.answer(this, r.text);
       if (r.goto) app.openURL(r.goto);
-    } catch (e) { app.ui.errToast(e); } finally { this.busy = false; this.refresh(); }
+    } catch (e) { this.putBack(kept); app.ui.errToast(e); }
   }
   async saveEdit(text) {
     const p = this.editing;
     if (!text && !(p.files || []).length) { app.ui.toast('An empty message can’t be saved; delete it instead', { kind: 'err' }); return; }
-    this.busy = true;
-    this.refresh();
-    try {
-      const next = await api.put('/posts/' + p.id, { message: text });
-      this.busy = false;
-      this.cancel();
-      app.updatePost(next);
-    } catch (e) { this.busy = false; app.ui.errToast(e); }
-    this.refresh();
+    this.cancel();
+    try { app.updatePost(await api.put('/posts/' + p.id, { message: text })); } catch (e) {
+      app.ui.toast('Not saved: ' + e.message, { kind: 'err' });
+      if (this.isGone || this.editing) { this.putBack({ text, files: [], parent: null }); return; }
+      this.edit(p);
+      this.setText(text);
+    }
   }
 }

@@ -88,14 +88,14 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 	}
 	history = append(history, aisearch.Message{Role: "user", Content: question})
 
-	timeout := cmp.Or(time.Duration(s.cfg.AISearch.TimeoutMinutes)*time.Minute, askTimeout)
+	timeout := cmp.Or(time.Duration(s.now().cfg.AISearch.TimeoutMinutes)*time.Minute, askTimeout)
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	out := newLines(w)
 	out.send(map[string]string{"state": "running"})
 	cfg := aisearch.Config{
-		Store: s.store, Endpoint: s.cfg.Summary.Endpoint, APIKey: s.cfg.Summary.APIKey, Model: s.cfg.Summary.Model, MaxSteps: cmp.Or(s.cfg.AISearch.MaxSteps, askSteps),
-		EmbedClient: s.opt.Embed, EmbedModel: s.cfg.Embeddings.Model, EmbedDim: s.cfg.Embeddings.Dim,
+		Store: s.store, Endpoint: s.now().cfg.Summary.Endpoint, APIKey: s.now().cfg.Summary.APIKey, Model: s.now().cfg.Summary.Model, MaxSteps: cmp.Or(s.now().cfg.AISearch.MaxSteps, askSteps),
+		EmbedClient: s.now().Embed, EmbedModel: s.now().cfg.Embeddings.Model, EmbedDim: s.now().cfg.Embeddings.Dim,
 	}
 	updates := make(chan aisearch.Update, 8)
 	go aisearch.Run(ctx, cfg, s.catalog(ctx), history, updates)
@@ -124,7 +124,7 @@ func (s *Server) askPrompt() string {
 		names = append(names, cmp.Or(t.DisplayName, t.Name))
 	}
 	s.hub.mu.RUnlock()
-	prompt := s.cfg.AISearch.Prompt
+	prompt := s.now().cfg.AISearch.Prompt
 	if len(names) > 0 {
 		prompt += "\n\nTeams you can search: " + strings.Join(names, ", ") + "."
 	}
@@ -195,7 +195,7 @@ func (s *Server) summarize(w http.ResponseWriter, r *http.Request) {
 	}
 	out.send(map[string]any{"state": "thinking", "count": count})
 	var answer strings.Builder
-	err = ui.StreamSummary(ctx, s.cfg.Summary, s.hub.self().Username, transcript, func(content, thinking string) {
+	err = ui.StreamSummary(ctx, s.now().cfg.Summary, s.hub.self().Username, transcript, func(content, thinking string) {
 		answer.WriteString(content)
 		if thinking != "" {
 			out.send(map[string]string{"thinking": thinking})

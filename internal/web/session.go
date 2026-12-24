@@ -50,6 +50,7 @@ type keyView struct {
 	ID      string   `json:"id"`
 	Desc    string   `json:"desc"`
 	Keys    []string `json:"keys"`
+	Default []string `json:"default"`
 	Changed bool     `json:"changed,omitempty"`
 }
 
@@ -94,12 +95,10 @@ func (s *Server) getSession(r *http.Request) (any, error) {
 	}
 	s.hub.readGroupNames()
 	v := sessionView{
-		sidebarView: s.hub.sidebar(), Me: s.hub.self().Id, ServerURL: s.cfg.ServerURL, Demo: s.opt.Demo, Version: s.opt.Version,
-		Settings: s.settings(), Kaomoji: ui.Kaomojis(s.cfg.KaomojiOptions), Prefs: prefs, Opens: ui.ChannelOpens(), Drafts: s.drafts(r.Context()), Layouts: stages,
+		sidebarView: s.hub.sidebar(), Me: s.hub.self().Id, ServerURL: s.now().cfg.ServerURL, Demo: s.opt.Demo, Version: s.opt.Version,
+		Settings: s.settings(), Kaomoji: ui.Kaomojis(s.now().cfg.KaomojiOptions), Prefs: prefs, Opens: ui.ChannelOpens(), Drafts: s.drafts(r.Context()), Layouts: stages,
 	}
-	for _, k := range s.opt.Keys {
-		v.Keys = append(v.Keys, keyView{ID: k.ID, Desc: k.Desc, Keys: orEmpty(k.Keys), Changed: k.Overridden})
-	}
+	v.Keys = keyViews(s.now().keys)
 	for _, e := range effects.All() {
 		v.Effects = append(v.Effects, effectView{ID: e.ID, Name: e.Name, Desc: e.Desc})
 	}
@@ -107,18 +106,19 @@ func (s *Server) getSession(r *http.Request) (any, error) {
 }
 
 func (s *Server) settings() settingsView {
-	c := s.cfg
+	now := s.now()
+	c := now.cfg
 	hasModel := c.Summary.Endpoint != "" && c.Summary.Model != ""
 	v := settingsView{
 		Reactions: orEmpty(c.Reactions), MarkReadDelay: deref(c.MarkReadDelaySeconds, 5), GroupSeconds: deref(c.GroupMessageSeconds, 120),
 		CollapseLines: deref(c.CollapseLongMessages, 12), CollapsePreview: deref(c.CollapsePreviewLines, 0),
 		DateSeparators: deref(c.DateSeparators, true), CustomStatus: deref(c.CustomStatus, true), FeedShowMuted: deref(c.FeedShowMuted, false),
 		VimNav:           c.Keybindings.VimNav,
-		SummaryAvailable: hasModel, AskAvailable: hasModel && s.store != nil, SemanticSearch: s.opt.Embed != nil && s.store != nil,
-		Grammar: s.opt.Grammar != nil, SQL: deref(c.SQLTab, false) && s.store != nil, Cache: s.store != nil,
-		Jira: s.opt.Jira != nil && s.opt.Jira.Enabled(), Forges: []string{},
+		SummaryAvailable: hasModel, AskAvailable: hasModel && s.store != nil, SemanticSearch: now.Embed != nil && s.store != nil,
+		Grammar: now.Grammar != nil, SQL: deref(c.SQLTab, false) && s.store != nil, Cache: s.store != nil,
+		Jira: now.Jira != nil && now.Jira.Enabled(), Forges: []string{},
 	}
-	for _, f := range s.opt.Forges {
+	for _, f := range now.Forges {
 		if f.Enabled() {
 			v.Forges = append(v.Forges, f.Name())
 		}
@@ -207,9 +207,5 @@ func (s *Server) putTeamOrder(r *http.Request) (any, error) {
 	if err := config.SaveTeamOrder(order); err != nil {
 		return nil, err
 	}
-	s.hub.mu.Lock()
-	s.cfg.TeamOrder = order
-	s.hub.mu.Unlock()
-	s.hub.out.send("sidebar", s.hub.sidebar())
-	return nil, nil
+	return nil, s.adopt()
 }

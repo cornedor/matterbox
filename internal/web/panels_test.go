@@ -75,7 +75,7 @@ func TestLinkPreviews(t *testing.T) {
 		"the secure image first":  {embed: card("https://example.com/a", map[string]string{"url": "http://example.com/a.png", "secure_url": "https://example.com/b.png"}), want: []string{"https://example.com/b.png"}},
 		"no image without TLS":    {embed: card("https://example.com/a", map[string]string{"url": "http://example.com/a.png"}), want: []string{""}},
 		"the next image that can": {embed: card("https://example.com/a", map[string]string{"url": "data:image/png,x"}, map[string]string{"url": "https://example.com/c.png"}), want: []string{"https://example.com/c.png"}},
-		"a ticket has a chip":     {embed: card(c.srv.opt.Jira.BaseURL() + "/browse/HARB-128"), want: nil},
+		"a ticket has a chip":     {embed: card(c.srv.now().Jira.BaseURL() + "/browse/HARB-128"), want: nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []string

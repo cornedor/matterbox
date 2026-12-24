@@ -57,18 +57,15 @@ every time it reads the file, not only when it rewrites it.
   misspelled setting fails *silently* at runtime. Your editor is what catches
   those (see below) — the schema rejects unknown keys.
 
-A rewrite keeps your values but regenerates the file from scratch: the header
-comments come back, keys are re-ordered canonically, and **any comments you
-added are lost**. Four things trigger one:
+A rewrite changes only what it has to: your comments, the order of your keys and keys this
+build doesn't know stay as they are. These things write the file:
 
-1. the file did not exist;
+1. it did not exist;
 2. a section or key from a newer build was missing;
 3. `matterbox welcome` saved your answers;
 4. you reordered the team tabs in the TUI with `<` / `>` (which persists
-   `team_order`).
-
-So treat the file as data rather than a place to keep notes, and if you want
-commentary that survives, keep it in a copy under version control.
+   `team_order`);
+5. you changed something under [Settings in the browser](web.md#settings).
 
 ## Editor autocomplete
 
@@ -91,6 +88,8 @@ load, so it always describes the build you are running.
 - **`matterbox listen`** re-reads the config on `SIGHUP`, but only swaps the
   `rules:` block in place (`systemctl --user reload matterbox-listen`). Changing
   any other `listen:`/`telegram:` option needs a restart of the daemon.
+- **`matterbox web`** uses what you change in its own settings at once, and has the
+  daemon read its rules again. After an edit of the file by hand, restart it.
 - **CLI subcommands** read the config per invocation, so they pick up an edit
   immediately.
 
@@ -235,7 +234,8 @@ The jump-to actions (`goto_team` = `alt+1…9`, `goto_dm` = `alt+d`, `goto_feed`
 
 ### Search, summaries and AI
 
-All of it is optional and all of it talks to OpenAI-compatible endpoints, so a
+All of it can be set up in the browser too, with a guide that tries it first
+([web.md](web.md#settings)). It is optional, and all of it talks to OpenAI-compatible endpoints, so a
 local [llama.cpp](https://github.com/ggml-org/llama.cpp) server keeps your chat
 history on your machine. Leave the sections alone and the features simply stay
 unused; when a server is down, semantic search degrades to keyword and summaries
@@ -397,7 +397,7 @@ gitlab:
 | `jira.projects` | *(empty)* | Project keys whose **bare** ids (`ABC-123`) open the panel. Empty means only full `/browse/KEY` links are detected — so look-alikes like `UTF-8` never trigger. |
 | `jira.story_points_field` | *(empty)* | Pin the story-points custom field (`customfield_10016`). Empty auto-detects it from the instance's field metadata; set this only if auto-detection picks the wrong field. |
 | `gitlab.base_url` | *(empty)* | Instance root, also used to recognise `/-/merge_requests/N` links for this host. |
-| `gitlab.token` | *(empty)* | Personal or project access token. Empty falls back to `GITLAB_TOKEN`, then to an existing `glab auth login` for this host — from `~/.config/glab-cli/config.yml`, or, when glab stored it in the OS keyring (its default since 1.6x, `use_keyring: "true"` in that file), by asking `glab auth status` for it. So a working `glab` setup needs no secret here either way. |
+| `gitlab.token` | *(empty)* | Personal or project access token. `GITLAB_TOKEN` overrides it. With neither, matterbox uses an existing `glab auth login` for this host — from `~/.config/glab-cli/config.yml`, or, when glab stored it in the OS keyring (its default since 1.6x, `use_keyring: "true"` in that file), by asking `glab auth status` for it. So a working `glab` setup needs no secret here either way, as long as you chose Token when it asked how to sign in: a sign-in through the browser doesn't work. |
 
 The panel itself lists the merge request's whole conversation under the
 description — every discussion on it, newest state first-hand from the forge:
@@ -441,8 +441,8 @@ as-is. What a token needs:
 - **Jira, classic token** — unscoped, so access follows your project
   permissions: *Browse Projects* to view, plus *Transition / Assign / Edit
   Issues* for the inline edits.
-- **Jira, scoped token** — `read:jira-work` + `read:jira-user` to view, plus
-  `write:jira-work` for the edits.
+- **Jira, scoped token** — doesn't work: Atlassian takes those at another address
+  than your instance's.
 
 ### `telemetry`
 
@@ -534,7 +534,7 @@ PATH.
 |---|---|
 | `MATTERBOX_CONFIG_DIR` | Use this directory for config, token, cache and stats. Named verbatim. |
 | `JIRA_API_TOKEN` | Overrides `jira.api_token`. |
-| `GITLAB_TOKEN` | Used when `gitlab.token` is empty (before the `glab` fallback). |
+| `GITLAB_TOKEN` | Overrides `gitlab.token`, and goes before the `glab` login. |
 | `GIPHY_API_KEY` | Overrides `giphy.api_key`. |
 | `NO_COLOR` | Disables code-block colour regardless of `code_theme`. |
 | `MATTERBOX_POSTHOG_KEY` | Project key telemetry reports to, overriding the compiled-in one. For working on telemetry against your own PostHog project; consent is still required. |
@@ -603,9 +603,6 @@ editor marks unknown keys as errors — an unrecognised value for an enum-ish ke
 **It won't start after a keybinding change.** That is by design: unknown action
 ids, bad chords, and collisions fail loudly, and the error lists the valid
 action ids. `matterbox keys` prints the same list.
-
-**My comments vanished.** matterbox rewrote the file — see [First run, and when
-matterbox rewrites the file](#first-run-and-when-matterbox-rewrites-the-file).
 
 **Start over.** Move the file aside and let matterbox write a fresh one:
 

@@ -84,7 +84,7 @@ export function attach(pf) {
   prefs = pf;
   let changed = false;
   for (const k of ['font.ui', 'font.mono', 'font.ui.custom', 'font.mono.custom', 'font.ligatures', 'font.lh']) {
-    const v = pf.data && k in pf.data ? String(pf.data[k]) : null;
+    const v = pf.data ? String(pf.data[k] || '') : null;
     if (v !== null && v !== get(k)) { ls.set(k, v); changed = true; }
   }
   if (changed) apply();

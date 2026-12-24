@@ -27,13 +27,22 @@ export function fromConfig(spec) {
   return (mods.has('ctrl') ? 'ctrl+' : '') + (mods.has('alt') ? 'alt+' : '') + (mods.has('super') ? 'meta+' : '') + k;
 }
 
+const SPELLED = Object.fromEntries(Object.entries(NAMED).map(([name, key]) => [key, name]));
+// toConfig is the way back: the spelling of keyOf as the config has it.
+export function toConfig(spec) {
+  const [, mods, last] = /^((?:(?:ctrl|alt|meta|shift)\+)*)(.+)$/.exec(spec), isUpper = mods && /^[A-Z]$/.test(last);
+  return mods.replace('meta+', 'super+') + (isUpper ? 'shift+' : '') + (SPELLED[last] || (isUpper || /^F\d+$/.test(last) ? last.toLowerCase() : last));
+}
+
 const ALT_SIGNS = { Backslash: '\\', Minus: '-' };
 export function keyOf(e) {
   let k = e.key === ' ' ? 'Space' : e.key;
-  if (['Shift', 'Control', 'Alt', 'Meta', 'Dead'].includes(k)) return '';
+  if (['Shift', 'Control', 'Alt', 'Meta'].includes(k)) return '';
+  // Alt makes another sign on a mac (alt+d is ∂, alt+u waits for a letter): the physical key says what was meant. A letter
+  // is what it is: on azerty and qwertz it has another place.
+  if (e.altKey && (k === 'Dead' || k.length === 1 && !/[a-z\d]/i.test(k)) && /^(Key[A-Z]|Digit\d)$/.test(e.code)) k = e.code.slice(-1);
+  if (k === 'Dead') return '';
   if (k.length === 1 && /[a-z]/i.test(k)) k = e.shiftKey ? k.toUpperCase() : k.toLowerCase();
-  // Alt changes the character on a mac (alt+d is ∂): the physical key says what was meant.
-  if (e.altKey && k.length === 1 && /^(Key[A-Z]|Digit\d)$/.test(e.code)) k = e.shiftKey ? e.code.slice(-1) : e.code.slice(-1).toLowerCase();
   if (e.altKey && !e.shiftKey && k.length === 1 && ALT_SIGNS[e.code]) k = ALT_SIGNS[e.code];
   if (k.length > 1 && e.shiftKey && k !== 'Space') k = 'shift+' + k;
   return (e.ctrlKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.metaKey ? 'meta+' : '') + k;
@@ -93,8 +102,8 @@ document.addEventListener('keydown', e => {
   if (e.isComposing) return;
   const k = keyOf(e);
   if (!k) return;
-  // Tab walks the bars as usual; only the page itself gives it a meaning.
-  if (k.endsWith('Tab') && e.target.closest && e.target.closest('#top, #viewbar, .modal, #panel header, .pane-head')) { if (!scopes.some(s => s.layer > 2)) return; }
+  // Tab walks the bars and the settings as usual; only the other pages give it a meaning.
+  if (k.endsWith('Tab') && e.target.closest && e.target.closest('#top, #viewbar, .modal, #panel header, .pane-head, .st-frame')) { if (!scopes.some(s => s.layer > 2)) return; }
   const b = find(k, inField(e.target));
   if (!b) return;
   // Enter and space on a focused button or link press it.
@@ -104,11 +113,25 @@ document.addEventListener('keydown', e => {
   b.fn(e);
 }, true);
 
+// WebKitGTK leaves undo in a field to the program around it, and not every program does it.
+const ua = navigator.userAgent, isWebKitGTK = /AppleWebKit/.test(ua) && /Linux/.test(ua) && !/Chrome|Android/.test(ua);
+if (isWebKitGTK) document.addEventListener('keydown', e => {
+  const what = { 'ctrl+z': 'undo', 'ctrl+Z': 'redo', 'ctrl+y': 'redo' }[keyOf(e)];
+  if (!what || e.defaultPrevented || !inField(e.target)) return;
+  e.preventDefault();
+  document.execCommand(what);
+});
+
 export const keys = {
   scope,
   onChange: fn => { listeners.add(fn); return () => listeners.delete(fn); },
   // configure takes the session's actions: [{id, desc, keys, changed}].
-  configure: list => { actions = new Map(list.map(a => [a.id, { ...a, specs: (a.keys || []).map(fromConfig) }])); },
+  // Binds that are there already follow.
+  configure: list => {
+    actions = new Map(list.map(a => [a.id, { ...a, specs: (a.keys || []).map(fromConfig) }]));
+    for (const s of scopes) for (const b of s.binds) if (b.id && actions.has(b.id)) b.specs = actions.get(b.id).specs.filter(b.only || (() => true)).map(plat);
+    notify();
+  },
   setSingle: on => { single = on; notify(); },
   actions: () => [...actions.values()],
   // is reports whether a key event is one of an action's keys; first is its first key, for hints.

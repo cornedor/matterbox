@@ -8,12 +8,14 @@ const byTime = (a, b) => a.create_at - b.create_at || (a.id < b.id ? -1 : 1);
 
 export class PostList {
   constructor(id, rootId = '') {
-    Object.assign(this, { id, rootId, posts: [], moreBefore: true, moreAfter: false, lastViewed: 0, loaded: false, stale: false, following: false, followKnown: false, missed: 0, asked: 0, shown: 0, arrived: null });
+    Object.assign(this, { id, rootId, posts: [], moreBefore: true, moreAfter: false, lastViewed: 0, loaded: false, stale: false, away: new Set(), following: false, followKnown: false, asked: 0, shown: 0, trims: 0, arrived: null });
     this.watched = null;
     this.members = id.startsWith('combined:') ? null : [id];
     this.loading = null;
   }
   get combined() { return this.id.startsWith('combined:'); }
+  // missed is how many came in below an older stretch that is on screen.
+  get missed() { return this.away.size; }
   setMembers(ids) { this.members = ids; }
   holds(channel) { return !this.rootId && (this.members || []).includes(channel); }
   holdsPost(p) { return !!this.rootId && (p.id === this.rootId || p.root_id === this.rootId); }
@@ -32,7 +34,7 @@ export class PostList {
 
   // forget drops an older stretch that was jumped to, so that open starts at the latest messages again.
   forget() {
-    if (this.moreAfter) Object.assign(this, { posts: this.withPending([]), moreBefore: true, moreAfter: false, loaded: false, missed: 0 });
+    if (this.moreAfter) Object.assign(this, { posts: this.withPending([]), moreBefore: true, moreAfter: false, loaded: false, away: new Set() });
   }
   // open answers from the local cache first when there is nothing yet, then with the fresh page.
   async open() {
@@ -74,7 +76,7 @@ export class PostList {
     if (page) this.reset(page);
   }
   reset(page) {
-    Object.assign(this, { posts: this.withPending(page.posts), moreBefore: page.more_before, moreAfter: page.more_after, lastViewed: page.last_viewed, loaded: true, stale: false, missed: 0 });
+    Object.assign(this, { posts: this.withPending(page.posts), moreBefore: page.more_before, moreAfter: page.more_after, lastViewed: page.last_viewed, loaded: true, stale: false, away: new Set() });
     this.changed();
   }
   withPending(posts) { return [...posts, ...this.posts.filter(p => p.pending || p.kind === 'ephemeral')].sort(byTime); }
@@ -90,11 +92,11 @@ export class PostList {
     if (!this.loading) this.loading = fn().finally(() => { this.loading = null; });
     return this.loading;
   }
-  // page is what comes before or after the list; null when the list was replaced meanwhile.
+  // page is what comes before or after the list; null when the list was replaced or trimmed meanwhile, for it doesn't join on.
   async page(side, isOldest) {
-    const shown = this.shown, edge = this.posts[isOldest ? 0 : this.posts.length - 1].create_at + (isOldest ? 1 : -1);
+    const shown = this.shown, trims = this.trims, real = this.posts.filter(p => !p.pending && p.kind !== 'ephemeral'), edge = (real[isOldest ? 0 : real.length - 1] || this.posts[0]).create_at + (isOldest ? 1 : -1);
     const page = await api.get(this.path(side + '=' + encodeURIComponent(this.anchor(isOldest)) + (this.combined ? '&at=' + edge : '')));
-    return shown === this.shown ? page : null;
+    return shown === this.shown && trims === this.trims ? page : null;
   }
   older() {
     if (!this.moreBefore || !this.loaded || !this.posts.length) return Promise.resolve(false);
@@ -129,13 +131,15 @@ export class PostList {
     if (this.rootId && p.root_id !== this.rootId && p.id !== this.rootId) return;
     if (!p.pending) this.note(p, true);
     if (p.root_id) this.countReply(p);
-    if (this.moreAfter) { this.missed++; this.changed(); return; }
+    if (this.moreAfter && !p.pending) { this.away.add(p.id); this.changed(); return; }
     // My own message comes back over the socket before the request that sent it returns: it replaces the copy shown meanwhile.
     const sent = this.posts.find(x => x.pending && x.user_id === p.user_id && (x.root_id || '') === (p.root_id || ''));
     if (sent && !p.pending) this.posts = this.posts.filter(x => x !== sent);
-    if (this.posts.length > KEEP && !this.scrolledUp) { this.posts = this.posts.slice(-TRIM_TO); this.moreBefore = true; }
+    if (!this.scrolledUp) this.trim();
     this.merge([p]);
   }
+  // trim lets go of what was scrolled back to; it comes from the server again.
+  trim() { if (!this.rootId && !this.moreAfter && this.posts.length > KEEP) { this.posts = this.posts.slice(-TRIM_TO); this.moreBefore = true; this.trims++; } }
   countReply(p) {
     const root = this.find(p.root_id);
     if (root && !this.find(p.id) && !p.pending) this.swap({ ...root, replies: (root.replies || 0) + 1 });
@@ -146,6 +150,7 @@ export class PostList {
     const old = this.find(p.id), root = p.root_id && this.find(p.root_id);
     if (!old) return;
     if (root && root.replies && p.delete_at && !old.delete_at) this.swap({ ...root, replies: root.replies - 1 });
+    if (p.delete_at && !p.root_id && !this.rootId) this.posts = this.posts.filter(x => x.root_id !== p.id); // they go with it
     this.swap((old.replies || 0) > (p.replies || 0) ? { ...p, replies: old.replies } : p); // an edit comes without the count
     this.changed();
   }

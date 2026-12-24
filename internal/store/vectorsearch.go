@@ -30,8 +30,9 @@ const rrfK = 60.0
 type HybridScope struct {
 	ChannelIDs []string
 	AuthorIDs  []string
-	After      int64 // inclusive lower bound on create_at (unix-ms); 0 = none
-	Before     int64 // exclusive upper bound on create_at (unix-ms); 0 = none
+	After      int64    // inclusive lower bound on create_at (unix-ms); 0 = none
+	Before     int64    // exclusive upper bound on create_at (unix-ms); 0 = none
+	NoneOf     []string // posts containing any are excluded
 }
 
 // SearchHybrid blends keyword (FTS5/bm25) and semantic (embedding cosine)
@@ -96,6 +97,7 @@ func (s *Store) SearchFused(fts string, queryVec []float32, modelTag string, sco
 		authorIDs:  scope.AuthorIDs,
 		after:      scope.After,
 		before:     scope.Before,
+		noneOf:     orGroup(scope.NoneOf),
 	}
 	if f.scopedOut() {
 		return nil, 0, nil
@@ -199,7 +201,7 @@ func (s *Store) semanticRank(queryVec []float32, modelTag string, f searchFilter
 	// to posts is only needed to apply channel/author/time predicates.
 	var b strings.Builder
 	var args []any
-	if filtered := len(f.channelIDs) > 0 || len(f.authorIDs) > 0 || f.after > 0 || f.before > 0; filtered {
+	if filtered := len(f.channelIDs) > 0 || len(f.authorIDs) > 0 || f.after > 0 || f.before > 0 || f.noneOf != ""; filtered {
 		b.WriteString(`
 SELECT v.post_id, v.vec
 FROM post_vectors v

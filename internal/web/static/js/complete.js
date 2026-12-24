@@ -37,7 +37,8 @@ const SOURCES = [
   { re: /(?:^|[\s(])@([\w.-]*)$/, sigil: 1, find: people },
   { re: /(?:^|[\s(])~([\w-]*)$/, sigil: 1, find: q => byPrefix(Object.values(store.channels).filter(c => c.type === 'O' || c.type === 'P'), q, c => [c.name, c.label]).map(c => ({ text: '~' + c.name + ' ', el: [channelIcon(c), h('b', c.label), h('span.cp-desc', '~' + c.name)] })) },
   { re: /(?:^|[\s(]):([\w+-]+)$/, sigil: 1, min: MIN_EMOJI, find: async q => searchEmoji(await loadEmoji(), q).map(e => ({ text: ':' + e.name + ': ', emoji: e.name, el: [emoji(e.name, e.glyph), h('b', ':' + e.name + ':')] })) },
-  { re: /\\(\w*)$/, sigil: 1, find: q => byPrefix(store.effects, q).map(e => ({ text: '\\' + e.name + '{}', back: 1, el: [h('span.fx.fx-' + e.name, { class: e.name === 'spoiler' ? 'open' : '' }, e.name), h('span.cp-desc', e.desc)] })) },
+  // A path or a regex has backslashes too: by the first letters only, and enter takes none until there are two.
+  { re: /\\(\w*)$/, sigil: 1, sure: 2, find: q => store.effects.filter(e => e.name.startsWith(q.toLowerCase())).map(e => ({ text: '\\' + e.name + '{}', back: 1, el: [h('span.fx.fx-' + e.name, { class: e.name === 'spoiler' ? 'open' : '' }, e.name), h('span.cp-desc', e.desc)] })) },
   { re: /(?:^|\n)```(\w+)$/, find: q => (LANGS.includes(q) ? [] : byPrefix(LANGS, q, x => [x]).map(l => ({ text: l + '\n\n```', back: 4, el: [h('b', l)] }))) },
 ];
 async function people(q, channel) {
@@ -48,7 +49,7 @@ async function people(q, channel) {
 
 // attach watches a composer. insert(from, to, row) puts the choice in the text; enter on a word already typed in full sends.
 export function attach({ field, host, channel, insert, send }) {
-  let rows = [], sel = 0, box = null, scope = null, turn = 0, start = 0, dismissed = '';
+  let rows = [], sel = 0, box = null, scope = null, turn = 0, start = 0, dismissed = '', waiting = null;
   const opt = { input: true, hidden: true };
 
   async function update() {
@@ -59,12 +60,13 @@ export function attach({ field, host, channel, insert, send }) {
     for (const s of SOURCES) {
       const m = s.re.exec(upto);
       if (!m || m[1].length < (s.min || 0)) continue;
-      let found = [];
-      try { found = await s.find(m[1], channel()); } catch (e) { console.warn('completion', e); }
+      waiting = Promise.resolve().then(() => s.find(m[1], channel())).catch(e => { console.warn('completion', e); return []; });
+      const found = await waiting;
       if (mine !== turn) return;
+      waiting = null;
       rows = found.slice(0, MAX);
       start = rows.some(r => r.whole) ? 0 : upto.length - m[1].length - (s.sigil || (s.re === SOURCES[0].re ? 1 : 0));
-      sel = 0;
+      sel = m[1].length < (s.sure || 0) ? -1 : 0;
       if (rows.length) open(); else close();
       return;
     }
@@ -76,12 +78,22 @@ export function attach({ field, host, channel, insert, send }) {
       host.append(box);
       scope = keys.scope('popup');
       scope.act('input_down', () => move(1), opt).act('input_up', () => move(-1), opt);
-      scope.bind('Enter', () => { if (isTyped(rows[sel])) { close(); send(); } else take(sel); }, '', opt).bind('Tab', () => take(sel), '', opt).bind('Escape', () => { dismissed = field.value.slice(0, field.selectionStart); close(); }, '', opt);
+      scope.bind('Enter', () => settled(() => { if (!rows[sel] || isTyped(rows[sel])) { close(); send(); } else take(sel); }, send), '', opt).bind('Tab', () => settled(() => take(Math.max(0, sel))), '', opt).bind('Escape', () => { dismissed = field.value.slice(0, field.selectionStart); close(); }, '', opt);
     }
     box.replaceChildren(...rows.map((r, i) => h('div.cp-row' + (i === sel ? '.sel' : ''), { role: 'option', onclick: () => take(i), onpointermove: () => { if (sel !== i) { sel = i; mark(); } } }, r.el)));
   }
+  // settled runs fn when the rows are those of what is typed: until the server answered they are of a letter less. Without
+  // any, it is none().
+  async function settled(fn, none = () => {}) {
+    const typed = field.value;
+    if (!waiting) { fn(); return; }
+    await waiting;
+    await null; // update goes first
+    if (field.value !== typed) return;
+    if (box) fn(); else none();
+  }
   const mark = () => [...box.children].forEach((el, i) => el.classList.toggle('sel', i === sel));
-  const move = d => { sel = (sel + d + rows.length) % rows.length; mark(); };
+  const move = d => { sel = sel < 0 ? (d > 0 ? 0 : rows.length - 1) : (sel + d + rows.length) % rows.length; mark(); };
   const isTyped = r => field.value.slice(start) === r.text.trim();
   function take(i) {
     const r = rows[i];
@@ -92,6 +104,7 @@ export function attach({ field, host, channel, insert, send }) {
   }
   function close() {
     turn++;
+    waiting = null;
     if (!box) return;
     box.remove();
     scope.dispose();

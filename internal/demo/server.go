@@ -612,10 +612,15 @@ func (s *Server) listPosts(r *http.Request, ch *model.Channel) (any, error) {
 	}
 	from, to := 0, len(ids)
 	if since, _ := strconv.ParseInt(q.Get("since"), 10, 64); since > 0 {
-		for from < len(ids) && s.posts[ids[from]].UpdateAt <= since {
-			from++
+		// What changed since, wherever it stands. The deleted ones are among the
+		// posts but not in the order, as with Mattermost.
+		pl := s.postList(slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return s.posts[id].UpdateAt <= since }))
+		for _, p := range s.posts {
+			if p.ChannelId == ch.Id && p.DeleteAt > since {
+				pl.AddPost(p.Clone())
+			}
 		}
-		return s.postList(ids[from:]), nil
+		return pl, nil
 	}
 	switch before, after := q.Get("before"), q.Get("after"); {
 	case before != "":
@@ -782,6 +787,11 @@ func (s *Server) addFile(name string, data []byte) string {
 	return info.Id
 }
 
+const (
+	pingEvery = 25 * time.Second
+	pingWait  = 5 * time.Second
+)
+
 var upgrader = websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 
 func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
@@ -799,6 +809,21 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 		delete(s.sockets, c)
 		s.mu.Unlock()
 		_ = conn.Close()
+	}()
+	// A client that hears no ping for a minute takes the connection for dead.
+	gone := make(chan struct{})
+	defer close(gone)
+	go func() {
+		beat := time.NewTicker(pingEvery)
+		defer beat.Stop()
+		for {
+			select {
+			case <-gone:
+				return
+			case <-beat.C:
+				_ = conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(pingWait))
+			}
+		}
 	}()
 	for {
 		if _, _, err := conn.ReadMessage(); err != nil {

@@ -3,12 +3,14 @@ package web
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"golang.org/x/sync/errgroup"
 
 	"matterbox/internal/mm"
 	"matterbox/internal/safeterm"
@@ -71,10 +73,19 @@ func (s *Server) viewAll(r *http.Request) (any, error) {
 		return nil, err
 	}
 	ids := s.hub.unreadChannels(in.Muted)
-	for _, id := range ids {
-		if err := s.hub.markRead(r.Context(), id); err != nil {
-			return nil, err
-		}
+	errs := make([]error, len(ids))
+	var g errgroup.Group
+	g.SetLimit(upstreamCalls)
+	for i, id := range ids {
+		g.Go(func() error {
+			errs[i] = s.hub.markRead(r.Context(), id)
+			return nil // the others go on
+		})
+	}
+	_ = g.Wait()
+	errs = slices.DeleteFunc(errs, func(err error) bool { return err == nil })
+	if len(errs) > 0 {
+		return nil, httpError{http.StatusBadGateway, fmt.Sprintf("%d of %d channels could not be marked read: %v", len(errs), len(ids), errs[0])}
 	}
 	return map[string]int{"count": len(ids)}, nil
 }
@@ -369,12 +380,11 @@ func (s *Server) indexChannel(r *http.Request) (any, error) {
 	return nil, nil
 }
 
-// backfill pages back from the oldest cached message until cutoff.
+// backfill pages back from the latest message until cutoff. Not from the oldest
+// one in the cache: that may be a single old message a link led to, with
+// nothing between it and today.
 func (s *Server) backfill(ctx context.Context, id string, cutoff int64) (count int, err error) {
-	cursor, oldest, err := s.store.OldestPost(id)
-	if err != nil {
-		return 0, err
-	}
+	cursor, oldest := "", int64(0)
 	for cursor == "" || oldest > cutoff {
 		var pl *model.PostList
 		if cursor == "" {

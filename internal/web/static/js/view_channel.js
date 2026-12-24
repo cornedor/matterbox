@@ -28,6 +28,12 @@ export function pendingPost(lists, body) {
 }
 const escaped = t => { const el = h('p', { style: { whiteSpace: 'pre-wrap' } }, t); return el.outerHTML; };
 
+// settle puts the server's copy of a message in the place of the pending one. When its event came first it is here already,
+// and may have a reaction by now.
+export function settle(channel, pending, p) {
+  for (const l of store.listsFor(channel)) { if (pending) l.remove(pending.id); if (p && !l.find(p.id)) l.add(p); }
+}
+
 // typingLine says who is writing here.
 export function typingLine(channel, root = '') {
   const el = h('div.typing', { 'aria-live': 'polite' });
@@ -62,8 +68,8 @@ export function mountChannel({ id, post, reply, thread }, host, bar, pane) {
   const typing = typingLine(id);
   const composer = c.type === 'combined' ? null : new Composer({
     channel: id, placeholder: 'Message ' + channelTitle(c),
-    onPending: body => pendingPost(store.listsFor(id), body),
-    onSent: (pending, p) => { for (const l of store.listsFor(id)) { if (pending) l.remove(pending.id); if (p) l.add(p); } tr.present().catch(app.ui.errToast); },
+    onPending: body => { const p = pendingPost(store.listsFor(id), body); tr.present().catch(app.ui.errToast); return p; },
+    onSent: (pending, p) => { settle(id, pending, p); if (!pending) tr.present().catch(app.ui.errToast); },
     onLeave: () => { tr.el.focus(); if (!tr.cursor) tr.move(-1); },
   });
   const jump = h('button.jump', { type: 'button', hidden: true, onclick: () => tr.present().catch(app.ui.errToast) }, icon('arrow-down'), h('span'));
@@ -76,10 +82,10 @@ export function mountChannel({ id, post, reply, thread }, host, bar, pane) {
   function isWatching() { return document.visibilityState === 'visible' && document.hasFocus() && pane.isFocused() && !isGone; }
   function hasUnread() { const x = store.channel(id); return !!x && ((x.unread || 0) + (x.mentions || 0) > 0 || (c.type === 'combined' && c.members.some(m => { const s = store.channel(m); return s && s.unread + s.mentions > 0; }))); }
   function seen() {
-    if (readTimer || !isWatching() || !hasUnread() || tr.keepUnread) return;
+    if (readTimer || !list.loaded || list.stale || !isWatching() || !hasUnread() || tr.keepUnread) return;
     readTimer = setTimeout(async () => {
       readTimer = 0;
-      if (!isWatching() || !tr.stuck || !hasUnread() || tr.keepUnread) return;
+      if (!list.loaded || list.stale || !isWatching() || !tr.stuck || !hasUnread() || tr.keepUnread) return;
       try { await api.post('/channels/' + encodeURIComponent(id) + '/view'); if (list.last) list.lastViewed = Math.max(list.lastViewed, list.last.create_at); } catch (e) { console.warn('mark read', e); }
     }, store.settings.mark_read_delay * 1000);
   }
@@ -91,9 +97,10 @@ export function mountChannel({ id, post, reply, thread }, host, bar, pane) {
     jump.lastChild.textContent = n ? plural(n, 'new message') : 'Latest messages';
   }
   tr.onStick = paintJump;
+  tr.onMoved = () => { if (!newer.hidden && !isAbove(firstNew())) newer.hidden = true; };
+  const isAbove = p => { const el = p && tr.element(p.id); return !!p && !(el && el.getBoundingClientRect().top >= tr.el.getBoundingClientRect().top); }; // one without a row is further up
   function offerNew() {
-    const p = firstNew(), el = p && tr.element(p.id);
-    if (!el || el.getBoundingClientRect().top >= tr.el.getBoundingClientRect().top) return;
+    if (!isAbove(firstNew())) return;
     newer.hidden = false;
     newer.lastChild.textContent = plural(list.posts.filter(x => x.create_at > tr.newFrom && x.user_id !== store.me).length, 'new message');
   }
@@ -137,11 +144,11 @@ export function mountChannel({ id, post, reply, thread }, host, bar, pane) {
   window.addEventListener('blur', onBlur);
   paintBar();
 
-  list.open().then(async () => {
+  tr.open().then(async () => {
     if (isGone) return;
     if (post) { tr.newFrom = 0; await tr.show(post); } else if (hasUnread()) { tr.newFrom = list.lastViewed; tr.render(); offerNew(); }
     paintJump();
-  }).catch(e => { if (!isGone && !list.posts.length) host.replaceChildren(h('div.empty', h('h2', 'This channel could not be loaded'), h('p', e.message))); else app.ui.errToast(e); });
+  }).catch(app.ui.errToast);
   tr.render();
   if (thread) openThread().catch(app.ui.errToast);
   // A combined channel's thread belongs to one of its conversations, and only the message says which.

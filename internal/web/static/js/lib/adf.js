@@ -13,7 +13,7 @@ import { openFile } from '../preview.js';
 const VIDEO = /\.(mp4|m4v|mov|webm|mkv|avi)$/i;
 
 let loading = null;
-const load = () => (loading ||= Promise.all([import('/adf/js/rte.js'), import('/adf/js/host.js')]).then(([{ rte }, { configure }]) => {
+const load = () => (loading ||= Promise.all([import('../../adf/js/rte.js'), import('../../adf/js/host.js')]).then(([{ rte }, { configure }]) => {
   configure({
     avatar,
     highlight: (Lang, Code) => api.post('/highlight', { Lang, Code }),

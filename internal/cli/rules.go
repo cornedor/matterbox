@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,7 +54,7 @@ func loadRules() (*config.Config, []listen.Rule, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	rules, err := listen.CompileRules(ruleSpecs(cfg.Rules))
+	rules, err := listen.CompileRules(listen.RuleSpecs(cfg.Rules))
 	if err != nil {
 		return nil, nil, fmt.Errorf("rules: %w", err)
 	}
@@ -86,10 +87,15 @@ func newRulesListCmd() *cobra.Command {
 // listRules prints one block per rule: the header (order, name, triggers), the
 // conditions as the user wrote them, and the actions in order.
 func listRules(out io.Writer, cfgRules []config.RuleConfig, rules []listen.Rule, now time.Time) error {
+	if len(rules) == 0 && len(cfgRules) > 0 {
+		fmt.Fprintln(out, "every rule is disabled — the daemon applies the built-in mention/DM → Telegram rule")
+		return nil
+	}
 	if len(rules) == 0 {
 		fmt.Fprintln(out, "no rules configured — the daemon applies the built-in mention/DM → Telegram rule")
 		return nil
 	}
+	active := slices.DeleteFunc(slices.Clone(cfgRules), func(r config.RuleConfig) bool { return r.Disabled })
 	for i, r := range rules {
 		trigger := strings.Join(r.Kinds(), ", ")
 		if s := r.ScheduleText(); s != "" {
@@ -104,12 +110,15 @@ func listRules(out io.Writer, cfgRules []config.RuleConfig, rules []listen.Rule,
 		}
 		fmt.Fprintf(out, "%d. %s%s\n", i+1, r.Name, stop)
 		fmt.Fprintf(out, "     on:      %s\n", trigger)
-		if i < len(cfgRules) {
-			if cond := matchSummary(cfgRules[i].Match); cond != "" {
+		if i < len(active) {
+			if cond := matchSummary(active[i].Match); cond != "" {
 				fmt.Fprintf(out, "     match:   %s\n", cond)
 			}
 		}
 		fmt.Fprintf(out, "     actions: %s\n", strings.Join(r.ActionTypes(), " → "))
+	}
+	if off := len(cfgRules) - len(active); off > 0 {
+		fmt.Fprintf(out, "%d more disabled\n", off)
 	}
 	return nil
 }

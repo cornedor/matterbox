@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"container/list"
+	"context"
 	"image/color"
 	"image/png"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"golang.org/x/sync/singleflight"
 
 	"matterbox/internal/emoji"
 	"matterbox/internal/safeterm"
@@ -24,7 +26,9 @@ import (
 
 const (
 	fileCacheBytes = 256 << 20
-	maxCached      = fileCacheBytes / 4 // a larger file is passed on instead
+	maxCached      = fileCacheBytes / 4
+	maxWhole       = 8 << 20 // a larger file is passed on as it comes in
+	fileTimeout    = 2 * time.Minute
 	maxUpload      = 100 << 20
 	modelPixels    = 1000
 	fileCaching    = "private, max-age=31536000, immutable" // a file id never changes content
@@ -131,7 +135,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 		// A sandboxed document can't load the browser's PDF viewer.
 		h.Set("Content-Security-Policy", "default-src 'none'; object-src 'self'; plugin-types application/pdf; style-src 'unsafe-inline'")
 	}
-	if info.Size > maxCached {
+	if info.Size > maxWhole {
 		s.passFile(w, r, id)
 		return
 	}
@@ -165,12 +169,12 @@ func (s *Server) passFile(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func (s *Server) fileBytes(r *http.Request, id string) ([]byte, error) {
-	return s.files.get("file:"+id, func() ([]byte, error) { return s.client.DownloadFile(r.Context(), id) })
+	return s.files.get(r.Context(), "file:"+id, func(ctx context.Context) ([]byte, error) { return s.client.DownloadFile(ctx, id) })
 }
 
 func (s *Server) servePreview(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	b, err := s.files.get("preview:"+id, func() ([]byte, error) { return s.client.DownloadFilePreview(r.Context(), id) })
+	b, err := s.files.get(r.Context(), "preview:"+id, func(ctx context.Context) ([]byte, error) { return s.client.DownloadFilePreview(ctx, id) })
 	if err != nil {
 		s.refuse(w, r, err)
 		return
@@ -236,15 +240,15 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serveEmoji(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	b, err := s.files.get("emoji:"+name, func() ([]byte, error) {
-		found, err := s.client.CustomEmojisByNames(r.Context(), []string{name})
+	b, err := s.files.get(r.Context(), "emoji:"+name, func(ctx context.Context) ([]byte, error) {
+		found, err := s.client.CustomEmojisByNames(ctx, []string{name})
 		if err != nil {
 			return nil, err
 		}
 		if len(found) == 0 {
 			return nil, notFound("no emoji :" + name + ":")
 		}
-		return s.client.CustomEmojiImage(r.Context(), found[0].Id)
+		return s.client.CustomEmojiImage(ctx, found[0].Id)
 	})
 	if err != nil {
 		s.refuse(w, r, err)
@@ -278,6 +282,8 @@ type fileCache struct {
 	size  int
 	order *list.List // of *cachedFile, most recent first
 	byKey map[string]*list.Element
+	// loading makes one download of what several ask for at once.
+	loading singleflight.Group
 }
 
 type cachedFile struct {
@@ -289,7 +295,7 @@ func newFileCache() *fileCache {
 	return &fileCache{order: list.New(), byKey: map[string]*list.Element{}}
 }
 
-func (c *fileCache) get(key string, load func() ([]byte, error)) ([]byte, error) {
+func (c *fileCache) get(ctx context.Context, key string, load func(context.Context) ([]byte, error)) ([]byte, error) {
 	c.mu.Lock()
 	if el := c.byKey[key]; el != nil {
 		c.order.MoveToFront(el)
@@ -297,7 +303,13 @@ func (c *fileCache) get(key string, load func() ([]byte, error)) ([]byte, error)
 		return el.Value.(*cachedFile).data, nil
 	}
 	c.mu.Unlock()
-	data, err := load()
+	got, err, _ := c.loading.Do(key, func() (any, error) {
+		// Others may be waiting for it, so it goes on when this browser leaves.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fileTimeout)
+		defer cancel()
+		return load(ctx)
+	})
+	data, _ := got.([]byte)
 	if err != nil || len(data) > maxCached {
 		return data, err
 	}

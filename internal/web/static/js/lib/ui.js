@@ -24,9 +24,9 @@ export function toast(msg, { kind = 'info', action, actions = action ? [action] 
 export const errToast = e => toast(e && e.message ? e.message : String(e), { kind: 'err' });
 
 // modal(node, {title, wide, onClose}) → {close, el}. Esc closes; focus returns.
-export function modal(content, { title, wide = false, onClose, className = '' } = {}) {
+export function modal(content, { title, wide = false, onClose, className = '', isDirty = () => false } = {}) {
   const returnTo = document.activeElement; // per modal: a picker opened inside a modal returns to it
-  const back = h('div.overlay', { onmousedown: e => { if (e.target === back) close(); } });
+  const back = h('div.overlay', { onmousedown: e => { if (e.target === back && !isDirty()) close(); } });
   const box = h('div.modal' + (wide ? '.wide' : '') + (className ? '.' + className : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title || '', tabIndex: -1 }, // a click on its text keeps focus, and so tab, in it
     title && h('div.modal-title', title), content);
   back.append(box);
@@ -137,14 +137,22 @@ export function pick(o) {
   });
 }
 
-// prompt({title, value, placeholder, multiline}) → Promise<string|null>
-export function prompt({ title, value = '', placeholder = '', multiline = false, ok = T('OK') } = {}) {
+// prompt({title, value, placeholder, multiline, submit}) → Promise<string|null>. submit is what is done with the text: when it
+// fails the window stays, with the text in it.
+export function prompt({ title, value = '', placeholder = '', multiline = false, ok = T('OK'), submit } = {}) {
   return new Promise(resolve => {
     const f = multiline ? h('textarea.input', { rows: 6, value, placeholder, autofocus: true }) : h('input.input', { type: 'text', value, placeholder, autofocus: true });
-    let v = null;
-    const m = modal(h('form.prompt', { onsubmit: e => { e.preventDefault(); v = f.value; m.close(); } }, f,
-      h('div.row.end', h('button.btn', { type: 'button', onclick: () => m.close() }, T('Cancel'), keyHint('Escape')), h('button.btn.primary', { type: 'submit' }, ok, keyHint(multiline ? 'mod+Enter' : 'Enter')))), { title, onClose: () => resolve(v) });
-    m.scope.bind('mod+Enter', () => { v = f.value; m.close(); }, '', { input: true, hidden: true });
+    let v = null, isBusy = false;
+    const done = async () => {
+      if (isBusy) return;
+      isBusy = send.disabled = true;
+      try { if (submit) await submit(f.value); v = f.value; m.close(); } catch (e) { errToast(e); }
+      isBusy = send.disabled = false;
+    };
+    const send = h('button.btn.primary', { type: 'submit' }, ok, keyHint(multiline ? 'mod+Enter' : 'Enter'));
+    const m = modal(h('form.prompt', { onsubmit: e => { e.preventDefault(); done(); } }, f,
+      h('div.row.end', h('button.btn', { type: 'button', onclick: () => m.close() }, T('Cancel'), keyHint('Escape')), send)), { title, onClose: () => resolve(v), isDirty: () => multiline && f.value !== value });
+    m.scope.bind('mod+Enter', done, '', { input: true, hidden: true });
     f.select && f.select();
   });
 }

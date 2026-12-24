@@ -1,13 +1,14 @@
 // Desktop notifications, and the count in the tab's title and icon.
 import { h } from './dom.js';
+import { local } from './local.js';
 
 const KEY = 'mb:notify', TITLE = 'matterbox';
 const supported = 'Notification' in window;
 export const permission = () => (supported ? Notification.permission : 'denied');
-export const enabled = () => supported && permission() === 'granted' && localStorage.getItem(KEY) === 'on';
+export const enabled = () => supported && permission() === 'granted' && local.get(KEY) === 'on';
 export async function setEnabled(on) {
   if (on && permission() === 'default') await Notification.requestPermission();
-  localStorage.setItem(KEY, on && permission() === 'granted' ? 'on' : 'off');
+  local.set(KEY, on && permission() === 'granted' ? 'on' : 'off');
   return enabled();
 }
 export function notify(title, body, { tag, icon, onclick } = {}) {

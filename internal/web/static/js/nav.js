@@ -4,7 +4,8 @@ import { h, $, frame } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import { keys, kbd } from './lib/keys.js';
 import { ctxMenu } from './lib/ctxmenu.js';
-import { fuzzy } from './lib/fuzzy.js';
+import { fuzzy, fuzzyConversation } from './lib/fuzzy.js';
+import { local } from './lib/local.js';
 import api from './lib/api.js';
 import bus from './lib/bus.js';
 import { store, prefs } from './store.js';
@@ -17,7 +18,7 @@ import { startDrag, isDragging } from './drag.js';
 const PHONE = matchMedia('(max-width: 700px)'), THINGS = 2;
 // The cursor is on a channel's id, or on a layout: this and its id.
 const LAYOUT = 'layout ';
-let tab = localStorage.getItem('mb:tab') || '', cursor = '', held = null, filter = '', filterInput = null, list = null;
+let tab = local.get('mb:tab'), cursor = '', held = null, filter = '', filterInput = null, list = null;
 
 export const nav = {
   init,
@@ -44,8 +45,10 @@ function init() {
   if (prefs.get('side') === 'hide' || (PHONE.matches && app.route && app.route.name === 'channel')) document.body.classList.add('no-side');
   const w = Number(prefs.get('side.w'));
   if (w) side.style.setProperty('--side-w', w + 'px');
-  const repaint = frame(() => { paintTabs(); paintSide(); });
   for (const ev of ['sidebar', 'channel', 'statuses', 'person', 'drafts', 'route', 'stages']) bus.on(ev, repaint);
+  // A tab in the background paints nothing, and that is when the count in its title matters.
+  for (const ev of ['sidebar', 'channel']) bus.on(ev, () => { if (document.hidden) tellTotals(); });
+  PHONE.addEventListener('change', () => document.body.classList.toggle('no-side', PHONE.matches || prefs.get('side') === 'hide'));
   bus.on('prefs', p => { if (p.key === 'side.unread') repaint(); });
   if (!store.tabs.some(t => t.id === tab)) tab = (store.teamTabs()[0] || store.tabs[0] || { id: '' }).id;
   const k = keys.scope('side');
@@ -58,19 +61,20 @@ function init() {
   paintSide();
 }
 
+// repaint draws once before the next frame, however many things ask for it: a click on a tab changes the route as well.
+const repaint = frame(() => { paintTabs(); paintSide(); });
 function clearFilter() { filter = ''; filterInput.value = ''; paintSide(); }
 function current() { return store.tabs.find(t => t.id === tab) || store.tabs[0]; }
 
 function setTab(id, { open = true } = {}) {
   tab = id;
-  localStorage.setItem('mb:tab', id);
+  local.set('mb:tab', id);
   if (filter) clearFilter();
-  paintTabs();
-  paintSide();
+  repaint();
   if (PHONE.matches) { document.body.classList.remove('no-side'); return; }
   // With a layout on screen a tab only changes the list, to drag something from.
   if (!open || app.route.name === 'layout') return;
-  const last = localStorage.getItem('mb:last:' + id), t = current();
+  const last = local.get('mb:last:' + id), t = current();
   const target = t.channels.includes(last) ? last : t.channels.find(c => store.channel(c) && store.channel(c).type !== 'localdm');
   if (target) openChannel(target, { alone: true }).catch(app.ui.errToast);
 }
@@ -78,18 +82,17 @@ function setTab(id, { open = true } = {}) {
 function reveal(id) {
   const t = current();
   if (!t || !t.channels.includes(id)) { const o = store.tabOf(id); if (o) tab = o.id; }
-  localStorage.setItem('mb:tab', tab);
-  localStorage.setItem('mb:last:' + tab, id);
+  local.set('mb:tab', tab);
+  local.set('mb:last:' + tab, id);
   cursor = id;
-  paintTabs();
-  paintSide();
+  repaint();
 }
 
 function visible() {
   const t = current();
   if (!t) return [];
   const known = inHeldOrder(t).filter(id => store.channel(id));
-  if (filter) return known.map(id => [id, fuzzy(filter, store.channel(id).label)]).filter(([, m]) => m).sort((a, b) => b[1].score - a[1].score).map(([id]) => id);
+  if (filter) return known.map(id => [id, fuzzyConversation(filter, store.channel(id), store.person(store.channel(id).partner))]).filter(([, m]) => m).sort((a, b) => b[1].score - a[1].score).map(([id]) => id);
   if (prefs.get('side.unread') !== 'on') return known;
   return known.filter(id => { const c = store.channel(id); return (c.unread && !c.muted) || c.mentions || id === app.channel; });
 }
@@ -104,7 +107,8 @@ function letGo() {
 }
 function inHeldOrder(t) {
   if (!held || held.tab !== t.id) return t.channels;
-  return [...held.ids.filter(id => t.channels.includes(id)), ...t.channels.filter(id => !held.ids.includes(id))];
+  const now = new Set(t.channels), was = new Set(held.ids);
+  return [...held.ids.filter(id => now.has(id)), ...t.channels.filter(id => !was.has(id))];
 }
 const shownLayouts = () => layouts.all().filter(s => !filter || fuzzy(filter, stageName(s)));
 // stops are what the cursor walks over.
@@ -114,7 +118,8 @@ async function openAt(at) {
 }
 
 function step(d) {
-  const ids = visible(), i = ids.indexOf(app.channel);
+  // A person of a local team one never wrote is skipped: going there starts a conversation.
+  const ids = visible().filter(id => store.channel(id).type !== 'localdm'), i = ids.indexOf(app.channel);
   if (!ids.length) return;
   openChannel(ids[i < 0 ? 0 : (i + d + ids.length) % ids.length], { alone: true }).catch(app.ui.errToast);
 }
@@ -155,6 +160,7 @@ function badge({ unread, mentions }) {
   return unread ? h('span.nav-badge', unread > 99 ? '99+' : String(unread)) : null;
 }
 
+const tellTotals = (feed = store.unreadTotals(Object.keys(store.channels))) => bus.emit('totals', feed);
 function paintTabs() {
   const route = app.route ? app.route.name : '', onChannel = route === 'channel' || route === 'layout';
   const feed = store.unreadTotals(Object.keys(store.channels));
@@ -166,8 +172,7 @@ function paintTabs() {
       href: '#', sys: t.kind === 'dm', first: t.kind === 'dm', on: onChannel && t.id === tab, title: t.kind === 'dm' ? 'Direct messages (' + kbd(keys.first('goto_dm')) + ')' : t.name + ' (alt ' + (teams.indexOf(t) + 1) + ')',
       run: () => setTab(t.id), menu: t.kind === 'dm' ? null : e => tabMenu(e, t),
     }, t.kind === 'dm' ? icon('messages-square') : t.kind === 'local' ? icon('layers') : null, h('span.tab-name', t.kind === 'dm' ? 'Messages' : t.name), badge(store.unreadTotals(t.channels)))));
-  const totals = store.unreadTotals(Object.keys(store.channels));
-  bus.emit('totals', totals);
+  tellTotals(feed);
 }
 function tabMenu(e, t) {
   e.preventDefault();
@@ -178,8 +183,16 @@ function tabMenu(e, t) {
   ], e.clientX, e.clientY);
 }
 
+const isOn = id => app.route.name === 'channel' && id === app.route.params.id;
+// rowSays is all that row reads, as text: a row is made again only when this changed. Presence comes in every minute, and
+// most of hundreds of rows are as they were.
+function rowSays(id) {
+  const c = store.channel(id), p = c.partner && store.person(c.partner), custom = p && p.custom && !(p.custom.expires_at && new Date(p.custom.expires_at) < new Date()) && p.custom;
+  return JSON.stringify([isOn(id), id === cursor, c.type, c.label, c.label_fx, c.purpose, c.header_text, c.unread, c.mentions, c.muted, !!store.draft(id),
+    p && [p.id, p.username, p.name, p.picture_at, p.status, custom && [custom.emoji, custom.glyph, custom.text]]]);
+}
 function row(id) {
-  const c = store.channel(id), on = app.route.name === 'channel' && id === app.route.params.id, person = c.partner && store.person(c.partner);
+  const c = store.channel(id), on = isOn(id), person = c.partner && store.person(c.partner);
   const loud = (c.unread && !c.muted) || c.mentions;
   return h('a.side-row' + (on ? '.on' : '') + (id === cursor ? '.cur' : '') + (loud ? '.unread' : '') + (c.muted ? '.muted' : ''),
     { href: channelURL(id), dataset: { id }, title: c.purpose || c.header_text || (person && person.name) || c.label, tabindex: -1 },
@@ -208,7 +221,15 @@ function thingsLine(id, things) {
 
 // paint answers the element already on screen for a key, changed where needed: a picture that is made again, or only
 // taken out and put back, flashes.
-const painted = new Map(); // key → { el, html, picture }, as they were before the picture loaded
+const painted = new Map(); // key → { el, html, picture, says }, as they were before the picture loaded
+// paintRow is paint for a channel, which is not even made when nothing it says changed.
+function paintRow(id) {
+  const old = painted.get(id), says = rowSays(id);
+  if (old && old.says === says && (!old.picture || old.el.querySelector('.avatar img'))) return old.el;
+  const el = paint(id, row(id));
+  painted.get(id).says = says;
+  return el;
+}
 function paint(key, el) {
   const avatar = el.querySelector('.avatar'), old = painted.get(key);
   const now = { el, html: el.outerHTML, picture: avatar && avatar.outerHTML };
@@ -243,15 +264,18 @@ function paintSide() {
     h('button.btn.ghost.sq' + (only ? '.on' : ''), { title: only ? 'Show all channels' : 'Only show unread channels', 'aria-pressed': String(only), onclick: toggleUnread }, icon('circle-dot')),
     h('button.btn.ghost.sq', { title: t.kind === 'dm' ? 'New message' : 'Add a channel', onclick: e => addMenu(e, t) }, icon(t.kind === 'dm' ? 'message-square-plus' : 'plus')));
   const under = id => { const things = layouts.things(id); return things.length ? [paint('under ' + id, thingsLine(id, things))] : []; };
-  const above = shownLayouts(), channels = ids.flatMap(id => [paint(id, row(id)), ...under(id)]);
+  const above = shownLayouts(), channels = ids.flatMap(id => [paintRow(id), ...under(id)]);
   const rows = [
     ...(filter && !above.length ? [] : [layoutsHead, ...above.map(s => paint(LAYOUT + s.id, layoutRow(s))), ruler]),
     ...(channels.length ? channels : [h('div.side-empty', filter ? 'No channel matches' : only ? 'Nothing unread' : 'No channels yet')]),
   ];
   // What is read stays where it is when something above it comes or goes.
-  const mark = list.scrollTop > 0 && [...list.children].find(el => rows.includes(el) && el.offsetTop >= list.scrollTop), was = mark && mark.offsetTop - list.scrollTop;
-  for (const el of [...list.children]) if (!rows.includes(el)) el.remove(); // first, or the rows after it all move
-  rows.forEach((el, i) => { if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
+  const shown = [...list.children];
+  if (shown.length === rows.length && shown.every((el, i) => el === rows[i])) return;
+  const kept = new Set(rows), top = list.scrollTop, mark = top > 0 && shown.find(el => kept.has(el) && el.offsetTop >= top), was = mark && mark.offsetTop - top;
+  for (const el of shown) if (!kept.has(el)) el.remove(); // first, or the rows after it all move
+  let at = list.firstChild;
+  for (const el of rows) { if (el === at) at = at.nextSibling; else list.insertBefore(el, at); }
   if (mark) list.scrollTop = mark.offsetTop - was;
 }
 function addMenu(e, t) {

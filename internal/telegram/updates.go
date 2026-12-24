@@ -7,14 +7,16 @@ import (
 
 // User is a Telegram user (sender of a message or callback).
 type User struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
+	ID        int64  `json:"id"`
+	Username  string `json:"username"`
+	FirstName string `json:"first_name"`
 }
 
 // Chat is the conversation a message belongs to. For a private chat with the
 // bot, ID equals the user's ID.
 type Chat struct {
-	ID int64 `json:"id"`
+	ID    int64  `json:"id"`
+	Title string `json:"title"` // of a group; empty in a private chat
 }
 
 // PhotoSize is one rendition of a photo. Telegram delivers a photo as a ladder
@@ -98,6 +100,15 @@ type Update struct {
 	Message         *Message                `json:"message"`
 	CallbackQuery   *CallbackQuery          `json:"callback_query"`
 	MessageReaction *MessageReactionUpdated `json:"message_reaction"`
+}
+
+// Me returns the bot itself, which tells whether the token works.
+func (c *Client) Me(ctx context.Context) (User, error) {
+	var resp struct {
+		Result User `json:"result"`
+	}
+	err := c.call(ctx, "getMe", requestTimeout, struct{}{}, &resp)
+	return resp.Result, err
 }
 
 type getUpdatesRequest struct {

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // event is one live update as the browser receives it.
@@ -17,6 +19,7 @@ type event struct {
 const (
 	subscriberBuffer = 256
 	heartbeat        = 25 * time.Second
+	writeTimeout     = 10 * time.Second
 )
 
 // broadcaster fans events out to the connected browsers.
@@ -68,8 +71,32 @@ func (b *broadcaster) send(kind string, data any) {
 	}
 }
 
-// serveEvents is the browser's live stream (GET /api/events).
+// greeting is what a page hears first.
+func (s *Server) greeting() [][]byte {
+	hello, err := json.Marshal(event{Type: "hello", Data: map[string]bool{"connected": s.hub.isConnected()}})
+	if err != nil {
+		return nil
+	}
+	out := [][]byte{hello}
+	// The page may have shown messages before it was listening.
+	if authors, err := json.Marshal(event{Type: "people", Data: s.hub.watched()}); err == nil {
+		out = append(out, authors)
+	}
+	return out
+}
+
+// The default CheckOrigin refuses another site, as ServeHTTP did already.
+var upgrader = websocket.Upgrader{HandshakeTimeout: writeTimeout}
+
+// serveEvents is the browser's live stream (GET /api/events): a WebSocket, or
+// server-sent events for whoever asks without an upgrade. A browser has six
+// plain connections for all tabs together, and a stream holds one for as long
+// as its tab is open; WebSockets are not among them.
 func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
+	if websocket.IsWebSocketUpgrade(r) {
+		s.serveSocket(w, r)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
@@ -80,14 +107,9 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-store")
-	hello, err := json.Marshal(event{Type: "hello", Data: map[string]bool{"connected": s.hub.isConnected()}})
-	if err != nil {
-		return
-	}
-	fmt.Fprintf(w, "retry: 2000\ndata: %s\n\n", hello)
-	// The page may have shown messages before it was listening.
-	if authors, err := json.Marshal(event{Type: "people", Data: s.hub.watched()}); err == nil {
-		fmt.Fprintf(w, "data: %s\n\n", authors)
+	fmt.Fprint(w, "retry: 2000\n")
+	for _, msg := range s.greeting() {
+		fmt.Fprintf(w, "data: %s\n\n", msg)
 	}
 	flusher.Flush()
 	beat := time.NewTicker(heartbeat)
@@ -105,6 +127,57 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "data: %s\n\n", msg)
 		}
 		flusher.Flush()
+	}
+}
+
+func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return // Upgrade has answered
+	}
+	defer conn.Close()
+	ch, cancel := s.hub.out.subscribe()
+	defer cancel()
+	// A page sends nothing. Reading tells when it is gone, or no longer answers.
+	left := make(chan struct{})
+	alive := func(string) error { return conn.SetReadDeadline(time.Now().Add(2*heartbeat + writeTimeout)) }
+	_ = alive("")
+	conn.SetPongHandler(alive)
+	conn.SetReadLimit(1 << 10)
+	go func() {
+		defer close(left)
+		for {
+			if _, _, err := conn.NextReader(); err != nil {
+				return
+			}
+		}
+	}()
+	write := func(kind int, msg []byte) bool {
+		_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+		return conn.WriteMessage(kind, msg) == nil
+	}
+	for _, msg := range s.greeting() {
+		if !write(websocket.TextMessage, msg) {
+			return
+		}
+	}
+	beat := time.NewTicker(heartbeat)
+	defer beat.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-left:
+			return
+		case <-beat.C:
+			if !write(websocket.PingMessage, nil) {
+				return
+			}
+		case msg, open := <-ch:
+			if !open || !write(websocket.TextMessage, msg) {
+				return
+			}
+		}
 	}
 }
 

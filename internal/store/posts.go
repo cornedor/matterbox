@@ -168,6 +168,42 @@ func (s *Store) SearchSpec(spec SearchSpec, limit, offset, contextN int) (hits [
 	return s.searchFTS(ftsSpec(spec), f, limit, offset, contextN, true)
 }
 
+// Latest returns the newest messages the filters of spec leave, for a search
+// that has no words: everything from one person, or of one day.
+func (s *Store) Latest(spec SearchSpec, limit, contextN int) ([]SearchHit, error) {
+	f := searchFilter{channelIDs: spec.ChannelIDs, authorIDs: spec.AuthorIDs, after: spec.After, before: spec.Before, noneOf: orGroup(spec.NoneOf)}
+	if s == nil || limit <= 0 || f.scopedOut() {
+		return nil, nil
+	}
+	var b strings.Builder
+	b.WriteString("SELECT p.raw_json FROM posts p WHERE p.delete_at = 0")
+	args := f.where(&b, nil)
+	b.WriteString("\nORDER BY p.create_at DESC\nLIMIT ?")
+	rows, err := s.db.Query(b.String(), append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("query latest: %w", err)
+	}
+	defer rows.Close()
+	var hits []SearchHit
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, fmt.Errorf("scan latest: %w", err)
+		}
+		var p model.Post
+		if json.Unmarshal(raw, &p) == nil {
+			hits = append(hits, SearchHit{Match: &p})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows: %w", err)
+	}
+	for i := range hits {
+		hits[i].Before, hits[i].After, _ = s.contextWindow(hits[i].Match.ChannelId, hits[i].Match.CreateAt, contextN)
+	}
+	return hits, nil
+}
+
 // MatchCountCap bounds the total match count returned by searchFTS: counting
 // stops here so an enormous result set never forces a full-table scan, and the
 // caller renders a saturated total as "MatchCountCap+".
@@ -183,6 +219,7 @@ type searchFilter struct {
 	authorIDs  []string
 	after      int64
 	before     int64
+	noneOf     string // an FTS5 expression no post may match
 }
 
 // scopedOut reports a filter that can match nothing without touching SQLite:
@@ -207,6 +244,10 @@ func (f searchFilter) where(b *strings.Builder, args []any) []any {
 		for _, id := range f.authorIDs {
 			args = append(args, id)
 		}
+	}
+	if f.noneOf != "" {
+		b.WriteString("\n  AND p.rowid NOT IN (SELECT rowid FROM posts_fts WHERE posts_fts MATCH ?)")
+		args = append(args, f.noneOf)
 	}
 	if f.after > 0 {
 		b.WriteString("\n  AND p.create_at >= ?")

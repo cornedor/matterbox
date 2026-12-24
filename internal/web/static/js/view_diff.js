@@ -102,10 +102,12 @@ export function mountDiff({ forge, number, repo }, host, bar) {
     if (!d) return;
     const line = r && r.line, t = r && r.thread;
     const title = t ? 'Reply to ' + t.notes[0].author : line ? r.file.path + ':' + (line.n || line.o) : 'Comment on ' + name;
-    const body = await app.ui.prompt({ title, multiline: true, placeholder: 'Markdown works', ok: 'Comment' });
-    if (!body || !body.trim()) return;
     const place = line && !t ? { path: r.file.path, old_path: r.file.old_path, old_line: line.k === '+' ? 0 : line.o || 0, new_line: line.k === '-' ? 0 : line.n || 0 } : {};
-    try { await api.post(base + '/notes' + q, { body, refs: d.refs, reply_to: t ? t.id : '', ...place }); app.ui.toast('Comment added', { kind: 'ok' }); await load(); } catch (e) { app.ui.errToast(e); }
+    const submit = async body => { if (body.trim()) await api.post(base + '/notes' + q, { body, refs: d.refs, reply_to: t ? t.id : '', ...place }); };
+    const body = await app.ui.prompt({ title, multiline: true, placeholder: 'Markdown works', ok: 'Comment', submit });
+    if (!body || !body.trim()) return;
+    app.ui.toast('Comment added', { kind: 'ok' });
+    await load();
   }
   async function resolve(t) {
     try { await api.post(base + '/threads/' + t.id + '/resolve' + q, { on: !t.resolved }); app.ui.toast(t.resolved ? 'Opened again' : 'Resolved', { kind: 'ok' }); await load(); } catch (e) { app.ui.errToast(e); }

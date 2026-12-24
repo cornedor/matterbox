@@ -132,9 +132,10 @@ function fileTile(f, all, channel) {
     return h('a.file-img', { href: url, onclick: open, oncontextmenu, title: f.name, tabindex: -1 }, h('img', { src: f.preview && !/gif/.test(f.mime) ? url + '/preview' : url, alt: f.name, loading: 'lazy', style: size }));
   }
   if (f.kind === 'video') {
-    const el = h('video', { src: url, controls: true, preload: 'metadata', style: f.width ? { aspectRatio: f.width + '/' + f.height } : {} });
+    // WebKit shows black until it is sent to a moment.
+    const el = h('video', { src: url + '#t=0.001', controls: true, preload: 'metadata', style: f.width ? { aspectRatio: f.width + '/' + f.height } : {} });
     el.defaultPlaybackRate = el.playbackRate = speed();
-    const large = () => { const isPaused = el.paused && el.currentTime > 0; el.pause(); openFile(f, all, { channel, time: el.currentTime, isPaused, from: el }); };
+    const large = () => { const isPaused = el.paused && el.currentTime > .1; el.pause(); openFile(f, all, { channel, time: isPaused || !el.paused ? el.currentTime : 0, isPaused, from: el }); };
     return h('figure.file-media', { oncontextmenu }, h('div.file-video', el, h('button.btn.sq.file-large', { type: 'button', tabindex: -1, title: 'Open large', 'aria-label': 'Open large', onclick: large }, icon('maximize-2'))), h('figcaption', f.name));
   }
   if (f.kind === 'audio') return h('figure.file-media', h('audio', { src: url, controls: true, preload: 'metadata' }), h('figcaption', f.name));

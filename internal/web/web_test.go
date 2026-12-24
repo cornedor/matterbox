@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -42,6 +43,13 @@ type client struct {
 
 func newClient(t *testing.T) *client {
 	t.Helper()
+	return newClientVia(t, func(server string) string { return server })
+}
+
+// newClientVia lets a test come between the web server and Mattermost: via gets
+// the address of one and answers what the other is to use.
+func newClientVia(t *testing.T, via func(server string) string) *client {
+	t.Helper()
 	t.Setenv(config.DirEnv, t.TempDir())
 	up, err := demo.Start(demo.Options{})
 	if err != nil {
@@ -64,10 +72,21 @@ func newClient(t *testing.T) *client {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
+	if err := config.Save(cfg); err != nil { // the settings change the file
+		t.Fatal(err)
+	}
+	connect := func(cfg *config.Config) Services {
+		sv := Services{
+			Forges: []forge.Provider{up.Forge},
+			Jira:   jira.New(jira.Config{BaseURL: cfg.Jira.BaseURL, Email: cfg.Jira.Email, APIToken: cfg.Jira.APIToken, Projects: cfg.Jira.Projects}),
+		}
+		if cfg.LanguageToolEnabled() {
+			sv.Grammar = languagetool.New(cfg.LanguageTool.ServerURL, "auto", false, 5*time.Second)
+		}
+		return sv
+	}
 	srv, err := New(ctx, Options{
-		Client: mm.New(up.URL, demo.Token), Config: cfg, Store: st, Keys: keys, Demo: true, Forges: []forge.Provider{up.Forge},
-		Jira:    jira.New(jira.Config{BaseURL: cfg.Jira.BaseURL, Email: cfg.Jira.Email, APIToken: cfg.Jira.APIToken, Projects: cfg.Jira.Projects}),
-		Grammar: languagetool.New(up.URL+"/v2", "auto", false, 5*time.Second),
+		Client: mm.New(via(up.URL), demo.Token), Config: cfg, Store: st, Keys: keys, Demo: true, Services: connect(cfg), Connect: connect, TelegramBase: up.URL + "/telegram",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -907,6 +926,44 @@ func TestPageAddresses(t *testing.T) {
 	}
 }
 
+// The page names its files with their version, so the browser can keep them, and
+// lists every module it will import.
+func TestPageFilesAreKept(t *testing.T) {
+	c := newClient(t)
+	get := func(path string) (string, string) {
+		t.Helper()
+		resp, err := http.Get(c.base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d %v", path, resp.StatusCode, err)
+		}
+		return string(b), resp.Header.Get("Cache-Control")
+	}
+	page, caching := get("/feed")
+	if caching != "no-cache" {
+		t.Errorf("the page itself is kept: %q", caching)
+	}
+	modules := regexp.MustCompile(`rel="modulepreload" href="([^"]+)"`).FindAllStringSubmatch(page, -1)
+	if len(modules) < 50 {
+		t.Errorf("only %d modules are listed", len(modules))
+	}
+	for _, m := range modules {
+		if _, caching := get(m[1]); !strings.Contains(caching, "immutable") {
+			t.Errorf("%s: %q", m[1], caching)
+		}
+	}
+	if m := regexp.MustCompile(`(?:href|src)="/(?:adf/)?(?:css|js)/[^"]*"`).FindString(page); m != "" {
+		t.Errorf("without a version: %s", m)
+	}
+	if _, caching := get("/v/before/js/app.js"); caching != "no-cache" {
+		t.Errorf("the file for a page from before an update: %q", caching)
+	}
+}
+
 // The sheets of the Jira renderer style .md and .pill too: only in its own box.
 func TestJiraStylesStayInTheirBox(t *testing.T) {
 	c := newClient(t)
@@ -1112,7 +1169,8 @@ func TestJiraFileRefused(t *testing.T) {
 			})
 			site := httptest.NewServer(mux)
 			defer site.Close()
-			s := &Server{log: slog.New(slog.DiscardHandler), opt: Options{Jira: jira.New(jira.Config{BaseURL: site.URL, Email: "a@b.test", APIToken: "t"})}}
+			s := &Server{log: slog.New(slog.DiscardHandler)}
+			s.live.Store(&setup{cfg: &config.Config{}, Services: Services{Jira: jira.New(jira.Config{BaseURL: site.URL, Email: "a@b.test", APIToken: "t"})}})
 			r := httptest.NewRequest("GET", jiraMediaPath+"ABC-1/"+id, nil)
 			r.SetPathValue("key", "ABC-1")
 			r.SetPathValue("media", id)

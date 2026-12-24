@@ -2,6 +2,8 @@
 // is typing. The server's events (GET /api/events) keep it current; views listen on the bus for the same event names.
 import api from './lib/api.js';
 import bus from './lib/bus.js';
+import { keys } from './lib/keys.js';
+import { insist } from './lib/insist.js';
 import { PostList } from './posts.js';
 
 const LISTS_KEPT = 16;       // channels whose posts stay in memory
@@ -17,7 +19,7 @@ export const store = {
     const s = await api.get('/session');
     Object.assign(store, { me: s.me, settings: s.settings, prefs: s.prefs || {}, effects: s.effects || [], kaomoji: s.kaomoji || [], opens: s.opens || {}, demo: !!s.demo, version: s.version, serverURL: s.server_url || '' });
     store.adopt(s);
-    store.adoptDrafts(s.drafts || []);
+    store.adoptDrafts(s.drafts);
     return s;
   },
   adopt(s) {
@@ -26,7 +28,9 @@ export const store = {
     Object.assign(store.people, s.people || {});
   },
 
+  // Without a list the server could not say: what is known stays.
   adoptDrafts(drafts) {
+    if (!drafts) return;
     const gone = new Set(store.drafts.keys());
     for (const d of drafts) { gone.delete(draftKey(d.channel_id, d.root_id)); takeDraft(d); }
     for (const k of gone) { const [channel_id, root_id] = k.split('|'); takeDraft({ channel_id, root_id, message: '' }); }
@@ -125,6 +129,7 @@ function sortDMs() {
 
 const handlers = {
   sidebar: d => store.adopt(d),
+  config(d) { store.settings = d.settings; store.kaomoji = d.kaomoji || []; keys.configure(d.keys); },
   channel(d) {
     const c = store.channels[d.id], list = store.lists.get(d.id);
     if (!c) return;
@@ -151,15 +156,30 @@ const handlers = {
   statuses(d) { for (const [id, status] of Object.entries(d)) if (store.people[id]) store.people[id].status = status; },
   // Not merged: what the server left out (a cleared custom status) is gone.
   person: d => { const old = store.people[d.id]; store.people[d.id] = { ...d, status: d.status || (old && old.status) }; },
-  people: list => { for (const p of list) handlers.person(p); },
+  people(list) {
+    for (const p of list) handlers.person(p);
+    // A message from the cache may have come before the name of its author: it has the start of the id then.
+    const now = new Map(list.map(p => [p.id, p])), named = p => (now.has(p.user_id) && p.user === p.user_id.slice(0, 8) ? { ...p, user: now.get(p.user_id).username } : p);
+    for (const l of store.lists.values()) {
+      if (!l.posts.some(p => named(p) !== p)) continue;
+      l.posts = l.posts.map(named);
+      l.changed();
+    }
+  },
+  drafts: list => list.forEach(takeDraft), // late, or not of every team: it says nothing about the others
   draft: d => { d.fresh = store.setDraft(d.channel_id, d.root_id, d.message); },
   index: d => { store.indexing = d.done || d.error ? null : d; },
 };
 
 // listen follows the server's events. After a gap everything on screen reloads: 'resync'.
-let lost = false;
+// Over a WebSocket: a stream of server-sent events holds one of the six connections a browser has for all tabs of this page
+// together. That is only for when a proxy in between lets no socket through.
+const SOCKET_TRIES = 3;
+let lost = false, wasOpen = false, tries = 0;
 export function listen() {
-  const source = new EventSource('/api/events');
+  const isSocket = wasOpen || tries < SOCKET_TRIES;
+  const source = isSocket ? new WebSocket(location.origin.replace(/^http/, 'ws') + '/api/events') : new EventSource('/api/events');
+  if (isSocket) source.onopen = () => { wasOpen = true; };
   source.onmessage = e => {
     const { type, data } = JSON.parse(e.data);
     if (type === 'hello' || type === 'connection') {
@@ -171,27 +191,27 @@ export function listen() {
     if (handlers[type]) handlers[type](data);
     bus.emit(type, data);
   };
-  source.onerror = () => {
+  const onLost = () => {
     lost = true;
     setConnected(false);
-    if (source.readyState === EventSource.CLOSED) setTimeout(listen, RECONNECT_MS);
+    if (source.readyState !== source.CLOSED) return; // an EventSource goes on by itself
+    tries++;
+    setTimeout(listen, RECONNECT_MS);
   };
+  if (isSocket) source.onclose = onLost; else source.onerror = onLost;
 }
 function setConnected(on) {
   if (store.connected === on) return;
   store.connected = on;
   bus.emit('connection', on);
 }
+let syncing = 0;
 async function resync() {
-  let s;
-  try {
-    s = await api.get('/session');
-    store.adopt(s);
-    store.adoptDrafts(s.drafts || []);
-  } catch (e) {
-    console.error('reload the session', e);
-    return;
-  }
+  const mine = ++syncing;
+  const s = await insist(() => api.get('/session'), () => mine !== syncing, e => console.warn('reload the session', e)).catch(e => { console.error('reload the session', e); });
+  if (!s || mine !== syncing) return;
+  store.adopt(s);
+  store.adoptDrafts(s.drafts);
   for (const l of store.lists.values()) l.stale = true;
   bus.emit('session', s);
   bus.emit('sidebar');

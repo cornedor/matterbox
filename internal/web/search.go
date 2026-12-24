@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"golang.org/x/sync/errgroup"
 
 	"matterbox/internal/embed"
 	"matterbox/internal/safeterm"
@@ -28,6 +29,10 @@ const (
 	statsWindow   = 7 * 24 * time.Hour
 	statsChannels = 12
 	sqlMaxRows    = 1000
+	// upstreamCalls is how many requests one page may have under way at once.
+	upstreamCalls = 6
+	// namesWait is how long found messages wait for the names of their authors.
+	namesWait = 700 * time.Millisecond
 )
 
 func (s *Server) searchRoutes() {
@@ -53,11 +58,21 @@ func (s *Server) getSearch(r *http.Request) (any, error) {
 	q := ui.ParseSearch(r.URL.Query().Get("q"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	limit = min(max(limit, searchPage), searchMax)
-	v := searchView{Hits: []locatedPost{}, Terms: orEmpty(strings.Fields(strings.ReplaceAll(q.Text, `"`, " "))), Mode: "keyword"}
+	words := ui.SplitSearch(q.Text, time.Now())
+	v := searchView{Hits: []locatedPost{}, Terms: slices.Concat([]string{}, words.Words, words.Phrases), Mode: "keyword"}
+	if words.BadDate != "" {
+		v.Note = "“" + words.BadDate + "” is not a date: write it as 2026-01-31, today or yesterday."
+		return v, nil
+	}
 	if q.Text == "" {
 		return v, nil
 	}
-	hits, mode, err := s.search(r.Context(), q, limit)
+	authors, missing := s.authorsNamed(r.Context(), words.From)
+	if missing != "" {
+		v.Note = "Nobody is called @" + missing + "."
+		return v, nil
+	}
+	hits, mode, err := s.search(r.Context(), q, words, authors, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -68,19 +83,51 @@ func (s *Server) getSearch(r *http.Request) (any, error) {
 	return v, nil
 }
 
-func (s *Server) search(ctx context.Context, q ui.SearchQuery, limit int) (hits []store.SearchHit, mode string, err error) {
+// authorsNamed are the ids of the people of from:, nil for anybody. missing is a
+// name nobody has.
+func (s *Server) authorsNamed(ctx context.Context, names []string) (ids []string, missing string) {
+	s.hub.mu.RLock()
+	byName := map[string]string{"me": s.hub.me.Id}
+	for id, p := range s.hub.people {
+		byName[strings.ToLower(p.Username)] = id
+	}
+	s.hub.mu.RUnlock()
+	for _, name := range names {
+		id := byName[name]
+		if id == "" {
+			u, err := s.client.UserByUsername(ctx, name)
+			if err != nil {
+				return nil, name
+			}
+			id = u.Id
+		}
+		ids = append(ids, id)
+	}
+	return ids, ""
+}
+
+func (s *Server) search(ctx context.Context, q ui.SearchQuery, words ui.SearchWords, authors []string, limit int) (hits []store.SearchHit, mode string, err error) {
 	scope := s.hub.channelsMatching(q.Team, q.In)
-	if !q.Semantic || s.opt.Embed == nil {
-		hits, err = s.store.Search(q.Text, scope, limit, searchContext)
+	now := s.now()
+	text := strings.Join(slices.Concat(words.Phrases, words.Words), " ")
+	spec := store.SearchSpec{AllOf: words.Words, Phrases: words.Phrases, NoneOf: words.Not, ChannelIDs: scope, AuthorIDs: authors, After: words.After, Before: words.Before}
+	switch {
+	case text == "" && authors == nil && words.After == 0 && words.Before == 0:
+		return nil, "keyword", nil // everything, or everything but a word, is no search
+	case text == "":
+		hits, err = s.store.Latest(spec, limit, searchContext)
+		return hits, "keyword", err
+	case !q.Semantic || now.Embed == nil:
+		hits, _, err = s.store.SearchSpec(spec, limit, 0, searchContext)
 		return hits, "keyword", err
 	}
-	vec, err := s.opt.Embed.EmbedOne(ctx, embed.QueryText(q.Text))
+	vec, err := now.Embed.EmbedOne(ctx, embed.QueryText(text))
 	if err != nil {
 		s.log.Warn("embed search query", "error", err)
 		return nil, "", unavailable("semantic search is unavailable: is the embeddings server up? (scripts/llama-embeddings.sh)")
 	}
-	tag := semindex.ModelTag(s.cfg.Embeddings.Model, s.cfg.Embeddings.Dim)
-	hits, _, err = s.store.SearchHybrid(q.Text, vec, tag, store.HybridScope{ChannelIDs: scope}, limit, 0, searchContext)
+	tag := semindex.ModelTag(now.cfg.Embeddings.Model, now.cfg.Embeddings.Dim)
+	hits, _, err = s.store.SearchHybrid(text, vec, tag, store.HybridScope{ChannelIDs: scope, AuthorIDs: authors, After: words.After, Before: words.Before, NoneOf: words.Not}, limit, 0, searchContext)
 	return hits, "semantic", err
 }
 
@@ -159,14 +206,27 @@ func (s *Server) unreadMessages(ctx context.Context, withMuted bool) []unreadCha
 		}
 		s.hub.mu.Unlock()
 	}
+	ids := s.hub.unreadChannels(withMuted)
+	found := make([]*unreadChannel, len(ids))
+	var g errgroup.Group
+	g.SetLimit(upstreamCalls)
+	for i, id := range ids {
+		g.Go(func() error {
+			u, err := s.unreadIn(ctx, id)
+			if err != nil {
+				s.log.Warn("load unread messages", "channel", id, "error", err)
+				return nil
+			}
+			found[i] = &u
+			return nil
+		})
+	}
+	_ = g.Wait()
 	var out []unreadChannel
-	for _, id := range s.hub.unreadChannels(withMuted) {
-		u, err := s.unreadIn(ctx, id)
-		if err != nil {
-			s.log.Warn("load unread messages", "channel", id, "error", err)
-			continue
+	for _, u := range found {
+		if u != nil {
+			out = append(out, *u)
 		}
-		out = append(out, u)
 	}
 	slices.SortStableFunc(out, func(a, b unreadChannel) int {
 		return cmp.Or(
@@ -248,7 +308,7 @@ func (s *Server) getStats(*http.Request) (any, error) {
 
 // runSQL answers a read-only query on the message cache.
 func (s *Server) runSQL(r *http.Request) (any, error) {
-	if s.store == nil || !deref(s.cfg.SQLTab, false) {
+	if s.store == nil || !deref(s.now().cfg.SQLTab, false) {
 		return nil, unavailable("the SQL view is off (sql_tab in the config)")
 	}
 	in, err := body[struct {

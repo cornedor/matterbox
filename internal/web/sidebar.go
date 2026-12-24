@@ -205,12 +205,12 @@ func (h *hub) layout() sidebarView {
 // names, real and local alike; the rest follow by name.
 func (h *hub) sortTabs(tabs []tabView) {
 	rank := map[string]int{}
-	for i, name := range h.s.cfg.TeamOrder {
+	for i, name := range h.s.now().cfg.TeamOrder {
 		if name = strings.ToLower(strings.TrimSpace(name)); rank[name] == 0 {
 			rank[name] = i + 1
 		}
 	}
-	last := len(h.s.cfg.TeamOrder) + 1
+	last := len(h.s.now().cfg.TeamOrder) + 1
 	of := func(t tabView) int { return cmp.Or(rank[strings.ToLower(t.Name)], rank[strings.ToLower(t.Slug)], last) }
 	slices.SortStableFunc(tabs, func(a, b tabView) int {
 		return cmp.Or(cmp.Compare(of(a), of(b)), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))

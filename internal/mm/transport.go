@@ -31,6 +31,17 @@ type retryOnce struct {
 	delay time.Duration
 }
 
+// CloseIdleConnections passes http.Client's call on.
+func (t retryOnce) CloseIdleConnections() {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if c, ok := base.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
+}
+
 func (t retryOnce) RoundTrip(req *http.Request) (*http.Response, error) {
 	base := t.base
 	if base == nil {

@@ -2,6 +2,7 @@
 import { h } from './lib/dom.js';
 import { keys } from './lib/keys.js';
 import api from './lib/api.js';
+import { local } from './lib/local.js';
 import { store } from './store.js';
 import { emoji } from './channels.js';
 
@@ -14,8 +15,8 @@ export function load() {
   if (!loading) loading = api.get('/emoji').then(list => list.filter(e => !/_skin_tone$/.test(e.name))).catch(e => { loading = null; throw e; });
   return loading;
 }
-const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch (e) { return []; } };
-export function used(name) { localStorage.setItem(RECENT_KEY, JSON.stringify([name, ...recent().filter(n => n !== name)].slice(0, RECENTS))); }
+const recent = () => local.json(RECENT_KEY, []);
+export function used(name) { local.set(RECENT_KEY, [name, ...recent().filter(n => n !== name)].slice(0, RECENTS)); }
 export const glyphOf = async name => { const e = (await load()).find(x => x.name === name); return e ? e.glyph || '' : ''; };
 
 const rank = e => { const c = e.glyph.codePointAt(0), i = ORDER.findIndex(([a, b]) => c >= a && c <= b); return (i < 0 ? ORDER.length : i) * 0x200000 + c; };

@@ -62,6 +62,10 @@ func New(serverURL, token string) *Client {
 	return &Client{c: c, token: token, serverURL: serverURL}
 }
 
+// ForgetConnections closes the connections nothing is using. After a sleep they
+// may be dead without anybody knowing, and the next call would wait on one.
+func (c *Client) ForgetConnections() { c.c.HTTPClient.CloseIdleConnections() }
+
 // DialWS opens a WebSocket connection to the server and starts the
 // listener goroutine. Consume events from wsc.EventChannel.
 //
@@ -600,12 +604,13 @@ func (c *Client) GetDrafts(ctx context.Context, userID, teamID string) ([]*model
 // message is keyed per (user, channel, root): one draft per channel, plus
 // one per open thread.
 func (c *Client) UpsertDraft(ctx context.Context, channelID, rootID, message string, fileIDs []string) (*model.Draft, error) {
-	d, _, err := c.c.UpsertDraft(ctx, &model.Draft{
-		ChannelId: channelID,
-		RootId:    rootID,
-		Message:   message,
-		FileIds:   fileIDs,
-	})
+	return c.SaveDraft(ctx, &model.Draft{ChannelId: channelID, RootId: rootID, Message: message, FileIds: fileIDs})
+}
+
+// SaveDraft stores a whole draft, which replaces the one there was: what it
+// leaves out (files, priority) is gone.
+func (c *Client) SaveDraft(ctx context.Context, draft *model.Draft) (*model.Draft, error) {
+	d, _, err := c.c.UpsertDraft(ctx, draft)
 	if err != nil {
 		return nil, fmt.Errorf("upsert draft: %w", err)
 	}

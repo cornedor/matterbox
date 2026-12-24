@@ -45,7 +45,9 @@ function show(kind, params) {
 
 function resize(d) { setWidth(host().getBoundingClientRect().width + d); }
 function setWidth(px) {
-  const w = Math.round(Math.max(MIN_W, Math.min(px, window.innerWidth * 0.75)));
+  // .75 of the window at most, and the conversation beside it keeps what css/chrome.css gives it.
+  const room = host().getBoundingClientRect().width + $('#main').getBoundingClientRect().width - parseFloat(getComputedStyle($('#main')).minWidth || 0);
+  const w = Math.round(Math.max(MIN_W, Math.min(px, window.innerWidth * 0.75, room)));
   host().style.setProperty('--panel-w', w + 'px');
   prefs.set('panel.w', w);
 }
@@ -55,7 +57,7 @@ function drag(e) {
   grip.setPointerCapture(e.pointerId);
   const move = x => setWidth(width + from - x.clientX);
   grip.addEventListener('pointermove', move);
-  grip.addEventListener('pointerup', () => grip.removeEventListener('pointermove', move), { once: true });
+  grip.addEventListener('lostpointercapture', () => grip.removeEventListener('pointermove', move), { once: true });
 }
 
 export const panel = {

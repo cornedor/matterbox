@@ -86,6 +86,8 @@ tail -f ~/Library/Logs/matterbox-listen.log
 matterbox listen
 ```
 
+A rule you save in [the browser](web.md#rules) is loaded at once, without any of this.
+
 A reload that fails to compile changes nothing: the daemon logs the error and
 keeps running the rules it already had, so a typo cannot disarm a working
 daemon. To see what is configured without touching the daemon at all, run
@@ -342,6 +344,9 @@ For each event — system messages are always skipped — the daemon walks the
 `rules:` list top to bottom, considering only the rules that react to *that kind
 of event*. Every rule whose `match` passes runs its `actions`. A matching rule
 with `stop: true` ends evaluation: no later rule runs for that event.
+
+`disabled: true` keeps a rule in the file without running it. When every rule is off, the
+[built-in one](#the-notification-bridge-is-just-a-rule) applies, as with no rules at all.
 
 ## Triggers (`on`)
 

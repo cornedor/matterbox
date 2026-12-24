@@ -118,6 +118,13 @@ func renderCode(w util.BufWriter, src []byte, n ast.Node, entering bool) (ast.Wa
 	return ast.WalkSkipChildren, nil
 }
 
+// forget drops what was rendered, for when a message may look different now.
+func (r *renderer) forget() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	clear(r.cache)
+}
+
 func codeBlock(code, lang string) string {
 	return fmt.Sprintf(`<div class="code" data-lang="%s"><pre class="chroma"><code>%s</code></pre></div>`, html.EscapeString(lang), highlight(code, lang))
 }
@@ -130,12 +137,32 @@ func highlight(code, lang string) string {
 	if lang == "" || lexer == nil || len(code) > maxHighlight {
 		return html.EscapeString(code)
 	}
-	it, err := chroma.Coalesce(lexer).Tokenise(nil, code)
+	code = strings.ReplaceAll(code, "\r\n", "\n") // as the lexer reads it
+	it, err := lexer.Tokenise(nil, code)
 	if err != nil {
 		return html.EscapeString(code)
 	}
+	// A message is drawn while the live events wait, and some lexers take seconds
+	// on a page of prose: what is not coloured in time stays plain. chroma.Coalesce
+	// would read on without a stop, so pieces of a kind are joined here.
+	var tokens []chroma.Token
+	at, until := 0, time.Now().Add(messageColourTime)
+	for t := it(); t != chroma.EOF; t = it() {
+		at += len(t.Value)
+		if n := len(tokens) - 1; n >= 0 && tokens[n].Type == t.Type {
+			tokens[n].Value += t.Value
+		} else {
+			tokens = append(tokens, t)
+		}
+		if time.Now().After(until) {
+			if at < len(code) {
+				tokens = append(tokens, chroma.Token{Type: chroma.Text, Value: code[at:]})
+			}
+			break
+		}
+	}
 	var buf bytes.Buffer
-	if err := codeFormatter.Format(&buf, styles.Fallback, it); err != nil {
+	if err := codeFormatter.Format(&buf, styles.Fallback, chroma.Literator(tokens...)); err != nil {
 		return html.EscapeString(code)
 	}
 	return buf.String()
@@ -145,7 +172,10 @@ func highlight(code, lang string) string {
 // a browser counts, and chroma's class for it.
 type span [3]any
 
-const highlightTime = time.Second
+const (
+	highlightTime     = time.Second
+	messageColourTime = 100 * time.Millisecond
+)
 
 // highlightSpans colours a code block of a Jira document, which the page draws
 // itself (js/lib/adf.js).
@@ -242,12 +272,12 @@ func (r *renderer) inline(src string) string {
 }
 
 func (r *renderer) jiraKeys(text string) map[string]bool {
-	j := r.s.opt.Jira
+	j := r.s.now().Jira
 	if j == nil || !j.Enabled() {
 		return nil
 	}
 	keys := map[string]bool{}
-	for _, ref := range jira.Refs(text, j.BaseURL(), r.s.cfg.Jira.Projects) {
+	for _, ref := range jira.Refs(text, j.BaseURL(), r.s.now().cfg.Jira.Projects) {
 		keys[ref.Key] = true
 	}
 	return keys

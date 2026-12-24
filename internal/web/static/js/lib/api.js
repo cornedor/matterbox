@@ -3,10 +3,18 @@ const inflight = new Map();
 
 export class ApiError extends Error { constructor(msg, status) { super(msg); this.status = status; } }
 
+// early are the requests boot.js sent before the modules were in. Each is used once.
+const early = window.mbEarly || {};
+function takeEarly(method, path) {
+  const e = method === 'GET' && early[path];
+  delete early[path];
+  return e ? e.catch(() => null) : null;
+}
+
 async function call(method, path, body, { signal, keepalive } = {}) {
-  let res;
+  let res = await takeEarly(method, path);
   try {
-    res = await fetch('/api' + path, {
+    if (!res || !res.ok) res = await fetch('/api' + path, {
       method, signal, keepalive,
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),

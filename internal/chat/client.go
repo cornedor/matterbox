@@ -54,15 +54,50 @@ func New(endpoint, apiKey, model string) *Client {
 // completionsURL builds the /v1/chat/completions URL from a base endpoint,
 // tolerating a trailing slash or an endpoint that already ends in "/v1" —
 // mirroring the embeddings client so both behave the same way.
-func completionsURL(endpoint string) string {
+func completionsURL(endpoint string) string { return apiURL(endpoint, "/chat/completions") }
+
+func apiURL(endpoint, path string) string {
 	e := strings.TrimRight(strings.TrimSpace(endpoint), "/")
 	if e == "" {
 		e = defaultEndpoint
 	}
 	if strings.HasSuffix(e, "/v1") {
-		return e + "/chat/completions"
+		return e + path
 	}
-	return e + "/v1/chat/completions"
+	return e + "/v1" + path
+}
+
+// Models lists the ids of the models the server has.
+func (c *Client) Models(ctx context.Context) ([]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL(c.endpoint, "/models"), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if c.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("models: %s", resp.Status)
+	}
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&list); err != nil {
+		return nil, fmt.Errorf("models: %w", err)
+	}
+	ids := make([]string, 0, len(list.Data))
+	for _, m := range list.Data {
+		ids = append(ids, m.ID)
+	}
+	return ids, nil
 }
 
 type message struct {

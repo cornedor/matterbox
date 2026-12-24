@@ -4,9 +4,9 @@
 // user is looking at before it fires a notification.
 //
 // The transport is a unix socket beside config.yaml carrying newline-delimited
-// commands. Only the TUI serves it (see internal/ui.ServeControlSocket); this
-// package holds the path, the verbs, and the client half, so the daemon can ask
-// without importing the whole TUI.
+// commands. The TUI serves one (see internal/ui.ServeControlSocket) and the
+// listen daemon another (DaemonPath); this package holds the paths, the verbs,
+// and the client half, so one can ask the other without importing it.
 package control
 
 import (
@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"time"
 
 	"matterbox/internal/config"
@@ -75,24 +77,7 @@ func SocketPath() (string, error) {
 // TUI", never as an error worth failing over: a notification skipped because a
 // dial failed would be a notification lost.
 func Query(path string, timeout time.Duration) (Status, bool) {
-	conn, err := net.DialTimeout("unix", path, timeout)
-	if err != nil {
-		return Status{}, false
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	if _, err := fmt.Fprintln(conn, VerbStatus); err != nil {
-		return Status{}, false
-	}
-	sc := bufio.NewScanner(conn)
-	if !sc.Scan() {
-		return Status{}, false
-	}
-	var s Status
-	if err := json.Unmarshal(sc.Bytes(), &s); err != nil {
-		return Status{}, false
-	}
-	return s, true
+	return ask[Status](path, VerbStatus, timeout)
 }
 
 // Send writes one command to the TUI's control socket and closes. A failed dial
@@ -105,4 +90,71 @@ func Send(path, command string) error {
 	defer conn.Close()
 	_, err = fmt.Fprintln(conn, command)
 	return err
+}
+
+// VerbReload has the listen daemon read its rules again. Replies like status.
+const VerbReload = "reload"
+
+// reloadTimeout covers reading and compiling the config.
+const reloadTimeout = 5 * time.Second
+
+// Daemon is what a running `matterbox listen` reports about itself.
+type Daemon struct {
+	PID     int       `json:"pid"`
+	Version string    `json:"version"`
+	Started time.Time `json:"started"`
+	// Rules is how many rules are active; none means the built-in one.
+	Rules int `json:"rules"`
+	// Options is config.DaemonOptions of the settings it started with, which a
+	// reload leaves as they are.
+	Options string `json:"options"`
+	// Error is why the last reload kept the rules it had.
+	Error string `json:"error,omitempty"`
+}
+
+// DaemonPath is the unix socket a running `matterbox listen` answers on.
+func DaemonPath() (string, error) { return config.File("listen.sock") }
+
+// AskDaemon sends status or reload to the listen daemon. ok is false when none
+// answered: it isn't running here, or is older than this socket.
+func AskDaemon(path, verb string) (d Daemon, ok bool) {
+	timeout := QueryTimeout
+	if verb == VerbReload {
+		timeout = reloadTimeout
+	}
+	return ask[Daemon](path, verb, timeout)
+}
+
+func ask[T any](path, verb string, timeout time.Duration) (v T, ok bool) {
+	conn, err := net.DialTimeout("unix", path, timeout)
+	if err != nil {
+		return v, false
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	if _, err := fmt.Fprintln(conn, verb); err != nil {
+		return v, false
+	}
+	sc := bufio.NewScanner(conn)
+	return v, sc.Scan() && json.Unmarshal(sc.Bytes(), &v) == nil
+}
+
+// Listen binds the unix socket, reclaiming a stale one left by a crashed
+// instance: if the existing socket answers a dial, a live process owns it
+// (return the bind error so the new instance backs off), otherwise the dead
+// file is removed and the bind retried.
+func Listen(path string) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	ln, err := net.Listen("unix", path)
+	if err == nil {
+		return ln, nil
+	}
+	if c, derr := net.Dial("unix", path); derr == nil {
+		c.Close()
+		return nil, err // a live instance already owns it
+	}
+	os.Remove(path)
+	return net.Listen("unix", path)
 }

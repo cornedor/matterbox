@@ -2,7 +2,7 @@
 // that work everywhere.
 import { h, $, openURL } from './lib/dom.js';
 import { icon } from './lib/icons.js';
-import { keys, kbd } from './lib/keys.js';
+import { keys, kbd, keyOf } from './lib/keys.js';
 import * as ui from './lib/ui.js';
 import theme from './lib/theme.js';
 import look from './lib/look.js';
@@ -11,13 +11,15 @@ import api from './lib/api.js';
 import * as keybar from './lib/keybar.js';
 import * as notifier from './lib/notify.js';
 import { ctxMenu } from './lib/ctxmenu.js';
+import { local } from './lib/local.js';
 import { store, prefs, listen } from './store.js';
 import { app } from './ctx.js';
 import { nav } from './nav.js';
 import { panel } from './panel.js';
-import { commands, registerCommands } from './commands.js';
+import { commands, forgetChannel, registerCommands } from './commands.js';
 import { openPalette } from './palette.js';
 import { openHelp } from './help.js';
+import { openTour, greet } from './tour.js';
 import { initContent } from './content.js';
 import { STATUSES, channelTitle, channelPath, channelURL, emoji, openPostID, openPost, personAvatar, personName, statusDot, avatarURL } from './channels.js';
 import { pickEmoji } from './emojis.js';
@@ -52,6 +54,7 @@ function parse(url) {
   if (parts[0] === 'c' && parts[1]) return { name: 'channel', params: { id: parts[1], thread: parts[2] === 't' ? parts[3] : '', post: q.get('p') || '', reply: q.get('r') || '' }, key: 'c/' + parts[1] };
   if (parts[0] === 'l' && parts[1]) return { name: 'layout', params: { id: parts[1] }, key: 'l/' + parts[1] };
   if (parts[0] === 'diff' && parts[2]) return { name: 'diff', params: { forge: parts[1], number: parts[2], repo: q.get('repo') || '' }, key: u.pathname + u.search };
+  if (parts[0] === 'settings') return { name: 'settings', params: { page: parts[1] || '', item: parts[2] || '' }, key: u.pathname };
   if (parts.length === 1 && VIEWS[parts[0]] && !['channel', 'layout', 'diff'].includes(parts[0])) return { name: parts[0], params: { q: q.get('q') || '' }, key: u.pathname + u.search };
   return { name: '', params: {}, key: '' };
 }
@@ -64,15 +67,16 @@ function home() {
 
 // lastPlace is the address of the conversation or layout last open, '' when it is gone.
 app.lastPlace = () => {
-  const last = localStorage.getItem(LAST) || '', { name, params } = parse(last.startsWith('/') ? last : channelURL(last));
+  const last = local.get(LAST), { name, params } = parse(last.startsWith('/') ? last : channelURL(last));
   if (name === 'channel' && store.channel(params.id)) return channelURL(params.id);
   return name === 'layout' && layouts.get(params.id) ? layoutURL(params.id) : '';
 };
 const isStage = r => r.name === 'channel' || r.name === 'layout';
-function remember(r) { if (isStage(r)) localStorage.setItem(LAST, r.name === 'layout' ? layoutURL(r.params.id) : channelURL(r.params.id)); }
+function remember(r) { if (isStage(r)) local.set(LAST, r.name === 'layout' ? layoutURL(r.params.id) : channelURL(r.params.id)); }
+let isPassing = false; // the address is only a way to another one, which takes its place in the history
 function setAddress(url, replace) {
   const next = new URL(url, location.origin);
-  if (next.pathname + next.search !== location.pathname + location.search) window.history[replace ? 'replaceState' : 'pushState']({}, '', next);
+  if (next.pathname + next.search !== location.pathname + location.search) window.history[replace || isPassing ? 'replaceState' : 'pushState']({}, '', next);
 }
 
 // go opens an address; isFresh starts its view again when it is already open. A conversation of the layout on screen gets
@@ -97,12 +101,14 @@ async function route(isFresh = false) {
   if (!r.name) { app.go(home(), { replace: true }); return; }
   if (r.name === 'permalink') {
     const { hash } = location;
-    try { openMoment(await openPostID(r.params.id), hash); } catch (e) { ui.errToast(e); app.go(home(), { replace: true }); }
+    isPassing = true;
+    try { openMoment(await openPostID(r.params.id), hash); } catch (e) { ui.errToast(e); app.go(home(), { replace: true }); } finally { isPassing = false; }
     return;
   }
   if (r.name === 'layout' && !layouts.get(r.params.id)) { ui.toast('That layout is closed'); app.go(home(), { replace: true }); return; }
   const isSame = !isFresh && view && app.route.key === r.key;
   app.route = r;
+  if (PHONE.matches) document.body.classList.add('no-side');
   if (isSame) { within(r); return; }
   if (view && view.dispose) view.dispose();
   const keepsPanel = ['jira', 'change', 'profile', 'summary'].includes(panel.kind);
@@ -110,9 +116,9 @@ async function route(isFresh = false) {
   $('#view').scrollTop = 0;
   $('#view').className = 'v-' + r.name;
   $('#viewbar').hidden = isStage(r);
+  delete document.documentElement.dataset.starts;
   remember(r);
   if (r.name === 'channel') app.channel = r.params.id;
-  if (PHONE.matches) document.body.classList.add('no-side');
   view = VIEWS[r.name](r.params, $('#view'), $('#viewbar'));
   if (r.name === 'channel') nav.reveal(r.params.id);
   paintTitle();
@@ -216,12 +222,15 @@ app.palette = openPalette;
 // pickPlace asks for the conversation of a new panel.
 app.pickPlace = onPick => openPalette('goto', '', { onPick });
 app.help = openHelp;
+app.tour = openTour;
 Object.assign(app, { ui, bus, keys, prefs, panel, commands, openURL, channel: '', route: { name: '', params: {}, key: '' }, transcript: null, composer: null, stage: null, showMuted: false });
 
 // ---- the shell
 function shell() {
   $('#search-btn').onclick = () => openPalette('goto');
-  $('#search-btn kbd').textContent = kbd(keys.first('switcher'));
+  const paintSearch = () => { const key = keys.first('switcher'); $('#search-btn kbd').textContent = key && kbd(key); $('#search-btn kbd').hidden = !key; };
+  paintSearch();
+  bus.on('config', () => { paintSearch(); globalKeys(); });
   $('#side-btn').onclick = () => nav.toggle();
   $('#me').onclick = meMenu;
   $('.brand').onclick = e => { e.preventDefault(); app.go('/feed'); };
@@ -263,13 +272,15 @@ function paintIndex(d) {
   el.replaceChildren(h('span.ind', { title: 'Indexing ' + channelTitle(store.channel(d.channel_id)) }, icon('database'), String(d.count)));
 }
 
+let globals = null;
 function globalKeys() {
-  const k = keys.scope('global'), g = { input: true, group: 'Everywhere' };
+  if (globals) globals.dispose();
+  const k = globals = keys.scope('global'), g = { input: true, group: 'Everywhere' };
   k.act('switcher', () => openPalette('goto'), { ...g, bar: 'go to' }).act('command_picker', () => openPalette('command'), { ...g, bar: 'commands' }).act('search_all', () => openPalette('search'), { ...g, bar: 'search' });
   if (keys.first('switcher') !== 'meta+k') k.bind('meta+k', () => openPalette('goto'), '', { ...g, hidden: true });
   k.act('help', openHelp, { group: 'Everywhere', bar: 'help' });
   k.act('goto_feed', () => app.go('/feed'), g).act('goto_dm', () => nav.setTab('dm'), g);
-  k.act('goto_team', e => { const t = store.teamTabs()[Number(e.key.slice(-1)) - 1]; if (t) nav.setTab(t.id); }, g);
+  k.act('goto_team', e => { const t = store.teamTabs()[Number(keyOf(e).slice(-1)) - 1]; if (t) nav.setTab(t.id); }, g);
   // ctrl+arrows always move between channels; ctrl+h/j/k/l follow the config's vim_nav.
   const isArrow = s => s.includes('Arrow'), mode = String(store.settings.vim_nav || '').toLowerCase();
   const isOff = ['off', 'none', 'false', 'no', 'disabled'].includes(mode), isReading = ['reading', 'read'].includes(mode);
@@ -293,9 +304,25 @@ function cycleFocus(d) {
 }
 
 // ---- news while the window is in the background
+// Tabs tell each other which one has the focus: another one is silent about what its reader sees come in.
+const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('mb:tabs') : null;
+let isReadElsewhere = false;
+function watchTabs() {
+  if (!tabs) return;
+  const tell = on => tabs.postMessage(on ? 'read' : 'left');
+  tabs.onmessage = ({ data }) => { if (data !== 'who') isReadElsewhere = data === 'read'; else if (document.hasFocus()) tell(true); };
+  window.addEventListener('focus', () => { isReadElsewhere = false; tell(true); });
+  for (const ev of ['blur', 'pagehide']) window.addEventListener(ev, () => tell(false));
+  tabs.postMessage('who');
+}
+// The day in a line over the messages is a word: at midnight today is yesterday.
+function watchDay() {
+  const now = new Date(), next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  setTimeout(() => { for (const l of store.lists.values()) if (l.watched) l.watched(); watchDay(); }, next - now + 1000);
+}
 function onPost({ post, mentioned }) {
   const c = store.channel(post.channel_id);
-  if (post.user_id === store.me || !c || (document.visibilityState === 'visible' && document.hasFocus())) return;
+  if (post.user_id === store.me || !c || isReadElsewhere || (document.visibilityState === 'visible' && document.hasFocus())) return;
   if (!mentioned && (c.type !== 'D' || c.muted)) return;
   notifier.notify('@' + post.user + (c.type === 'D' ? '' : ' in ' + channelPath(c.id)), snippet(post).slice(0, NOTE_CHARS), { tag: post.id, icon: avatarURL(store.person(post.user_id)), onclick: () => openPost(post) });
 }
@@ -349,13 +376,23 @@ async function start() {
   nav.init();
   keybar.install(app);
   dropZone();
+  watchTabs();
+  watchDay();
   bus.on('post', onPost);
   bus.on('dialog', interactiveDialog);
   bus.on('panel:closed', () => {
     if (app.route.name === 'channel' && app.route.params.thread) addressThread('');
     app.focusMain();
   });
-  bus.on('sidebar', () => { if (app.route.name === 'channel' && !store.channel(app.route.params.id)) app.go('/feed'); });
+  let had = store.channels;
+  bus.on('sidebar', () => {
+    // A channel left or archived elsewhere goes out of the layouts too. A whole team that is missing may be back in a moment.
+    const teams = new Set(Object.values(store.channels).map(c => c.team_id)), left = Object.values(had).filter(c => c.team_id && !store.channel(c.id) && teams.has(c.team_id));
+    had = store.channels;
+    for (const c of left) forgetChannel(c.id);
+    if (app.route.name === 'channel' && !store.channel(app.route.params.id)) app.go('/feed');
+    else if (view) paintTitle();
+  });
   bus.on('layout-refused', why => ui.toast(why, { kind: 'err' }));
   bus.on('stages', () => queueMicrotask(() => { if (app.stage) paintTitle(); }));
   window.addEventListener('popstate', () => route());
@@ -365,5 +402,6 @@ async function start() {
   api.get('/emoji').then(list => { for (const e of list) glyphs.set(e.name, e.glyph); }).catch(e => console.warn('emoji', e));
   await route();
   $('#top').classList.remove('boot');
+  greet();
 }
 start();

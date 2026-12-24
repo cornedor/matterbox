@@ -9,6 +9,7 @@ import { openFile } from './preview.js';
 import { threadViews } from './thread.js';
 import { split, threadPanel } from './stage.js';
 import { snippet } from './message.js';
+import { ruleFrom } from './settings/rules.js';
 
 const each = (p, fn) => { for (const l of store.listsFor(p.channel_id)) fn(l); };
 const patch = (p, fields) => each(p, l => l.patch(p.id, fields));
@@ -101,6 +102,7 @@ export const ACTIONS = [
   { name: 'post.pin', label: p => (p.pinned ? 'Unpin' : 'Pin to channel'), icon: 'pin', run: async p => app.ui.toast(await toggle(p, 'pinned', 'pin') ? 'Pinned' : 'Unpinned', { kind: 'ok' }) },
   { name: 'post.save', label: p => (p.saved ? 'Remove from saved' : 'Save for later'), icon: 'bookmark', run: async p => app.ui.toast(await toggle(p, 'saved', 'save') ? 'Saved' : 'Removed from saved', { kind: 'ok' }) },
   { name: 'post.follow', label: 'Follow or unfollow thread', icon: 'bell', fold: true, run: follow },
+  { name: 'post.rule', label: 'Make a rule for messages like this…', icon: 'list-filter', palette: true, run: ruleFrom },
   { name: 'post.unread', label: 'Mark unread from here', icon: 'mail-open', fold: true, run: unread },
   { id: 'edit_history', label: 'Earlier versions', icon: 'history', when: p => p.edit_at, run: p => app.panel.open('history', { post: p }, { stack: app.panel.hasFocus() }) },
   { name: 'post.jump', label: 'Show in channel', icon: 'corner-down-right', palette: true, run: p => openPost(p) },

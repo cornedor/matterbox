@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"golang.org/x/sync/errgroup"
 
 	"matterbox/internal/forge"
 	"matterbox/internal/game"
@@ -152,6 +153,27 @@ func (s *Server) views(ctx context.Context, posts []*model.Post) []postView {
 	return out
 }
 
+// localViews are views of what the cache has, which wait no longer than that for
+// the server: a name it doesn't know by then comes in a "people" event.
+func (s *Server) localViews(ctx context.Context, posts []*model.Post, wait time.Duration) []postView {
+	known := make(chan struct{})
+	go func() {
+		defer close(known)
+		s.hub.within(context.WithoutCancel(ctx), resyncTimeout, func(ctx context.Context) { s.learnAuthors(ctx, posts) })
+	}()
+	if wait > 0 {
+		select {
+		case <-known:
+		case <-time.After(wait):
+		}
+	}
+	out := make([]postView, 0, len(posts))
+	for _, p := range posts {
+		out = append(out, s.buildView(p))
+	}
+	return out
+}
+
 func (s *Server) view(ctx context.Context, p *model.Post) postView {
 	return s.views(ctx, []*model.Post{p})[0]
 }
@@ -197,6 +219,7 @@ func (s *Server) buildView(p *model.Post) postView {
 	}
 	if _, isGame := hidden.Decode(game.Magic, raw); v.Text == "" && isGame {
 		v.Text = "(a game move: open matterbox in a terminal to play)"
+		raw = v.Text // it has no text of its own
 	}
 	v.HTML = s.render.message(cmp.Or(raw, v.Text))
 	v.Refs = s.refs(v.Text)
@@ -362,12 +385,12 @@ func (s *Server) previews(embeds []*model.PostEmbed) []linkPreview {
 
 func (s *Server) refs(text string) []refView {
 	var out []refView
-	if j := s.opt.Jira; j != nil && j.Enabled() {
-		for _, r := range jira.Refs(text, j.BaseURL(), s.cfg.Jira.Projects) {
+	if j := s.now().Jira; j != nil && j.Enabled() {
+		for _, r := range jira.Refs(text, j.BaseURL(), s.now().cfg.Jira.Projects) {
 			out = append(out, refView{Kind: "jira", Key: r.Key, Label: r.Key, URL: j.BrowseURL(r.Key), Auto: true})
 		}
 	}
-	for i, f := range s.opt.Forges {
+	for i, f := range s.now().Forges {
 		if !f.Enabled() {
 			continue
 		}
@@ -428,7 +451,7 @@ func (s *Server) getPosts(r *http.Request) (any, error) {
 	case q.Get("around") != "" && len(ids) > 1:
 		posts, page.MoreBefore, page.MoreAfter, err = s.mergedAround(ctx, ids, q.Get("around"))
 	case q.Get("around") != "":
-		posts, page.MoreBefore, page.MoreAfter, err = s.postsAround(ctx, q.Get("around"))
+		posts, page.MoreBefore, page.MoreAfter, err = s.postsAround(ctx, ids[0], q.Get("around"))
 	case len(ids) > 1:
 		at, _ := strconv.ParseInt(q.Get("at"), 10, 64)
 		posts, page.MoreBefore, page.MoreAfter, err = s.mergedPage(ctx, ids, mergedCursor{
@@ -439,6 +462,11 @@ func (s *Server) getPosts(r *http.Request) (any, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if q.Get("around") == "" && q.Get("before") == "" && q.Get("after") == "" {
+		for _, id := range ids {
+			s.hub.sweep(ctx, id)
+		}
 	}
 	s.hub.cache(posts...)
 	page.Posts = s.views(ctx, visiblePosts(posts))
@@ -460,7 +488,7 @@ func (s *Server) cachedPage(ctx context.Context, ids []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	page.Posts = s.views(ctx, posts)
+	page.Posts = s.localViews(ctx, posts, 0) // the page from the server comes right after
 	return page, nil
 }
 
@@ -491,17 +519,17 @@ func (s *Server) channelPage(ctx context.Context, id, before, after string) (pos
 	return oldestFirst(pl), pl.PrevPostId != "", pl.NextPostId != "", nil
 }
 
-func (s *Server) postsAround(ctx context.Context, postID string) (posts []*model.Post, moreBefore, moreAfter bool, err error) {
-	p, err := s.client.Post(ctx, postID)
-	if err != nil {
-		return nil, false, false, err
-	}
-	before, err := s.client.PostsBefore(ctx, p.ChannelId, postID, aroundSize)
-	if err != nil {
-		return nil, false, false, err
-	}
-	after, err := s.client.PostsAfter(ctx, p.ChannelId, postID, aroundSize)
-	if err != nil {
+func (s *Server) postsAround(ctx context.Context, channelID, postID string) (posts []*model.Post, moreBefore, moreAfter bool, err error) {
+	var p *model.Post
+	var before, after *model.PostList
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) { p, err = s.client.Post(gctx, postID); return err })
+	g.Go(func() (err error) {
+		before, err = s.client.PostsBefore(gctx, channelID, postID, aroundSize)
+		return err
+	})
+	g.Go(func() (err error) { after, err = s.client.PostsAfter(gctx, channelID, postID, aroundSize); return err })
+	if err := g.Wait(); err != nil {
 		return nil, false, false, err
 	}
 	posts = append(append(oldestFirst(before), p), oldestFirst(after)...)
@@ -522,11 +550,24 @@ type mergedCursor struct {
 func (s *Server) mergedPage(ctx context.Context, ids []string, cur mergedCursor) (posts []*model.Post, moreBefore, moreAfter bool, err error) {
 	var cut int64
 	hasMore := false
-	for _, id := range ids {
-		page, more, err := s.mergedMember(ctx, id, cur)
-		if err != nil {
-			return nil, false, false, err
-		}
+	type part struct {
+		posts []*model.Post
+		more  bool
+	}
+	parts := make([]part, len(ids))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(upstreamCalls)
+	for i, id := range ids {
+		g.Go(func() (err error) {
+			parts[i].posts, parts[i].more, err = s.mergedMember(gctx, id, cur)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, false, false, err
+	}
+	for _, p := range parts {
+		page, more := p.posts, p.more
 		if more && len(page) > 0 {
 			hasMore = true
 			if edge := page[0].CreateAt; !cur.isNewer {
@@ -710,6 +751,9 @@ func (s *Server) deletePost(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if s.store != nil {
+		if p, err := s.store.Post(id); err == nil && p != nil {
+			s.hub.cachedTo(p.ChannelId)
+		}
 		if err := s.store.Delete(&model.Post{Id: id, DeleteAt: model.GetMillis()}); err != nil {
 			s.log.Warn("cache deletion", "post", id, "error", err)
 		}
@@ -898,12 +942,17 @@ func (s *Server) located(ctx context.Context, posts []*model.Post) []locatedPost
 func (s *Server) locatedHits(ctx context.Context, hits []store.SearchHit) []locatedPost {
 	var all []*model.Post
 	for _, h := range hits {
-		all = append(append(append(all, h.Match), h.Before...), h.After...)
+		all = slices.Concat(all, []*model.Post{h.Match}, h.Before, h.After)
 	}
-	s.learnAuthors(ctx, all)
+	views := s.localViews(ctx, all, namesWait)
+	take := func(n int) []postView {
+		part := views[:n:n]
+		views = views[n:]
+		return part
+	}
 	out := make([]locatedPost, 0, len(hits))
 	for _, h := range hits {
-		out = append(out, locatedPost{Post: s.buildView(h.Match), Path: s.hub.path(h.Match.ChannelId), Before: s.views(ctx, h.Before), After: s.views(ctx, h.After)})
+		out = append(out, locatedPost{Post: take(1)[0], Path: s.hub.path(h.Match.ChannelId), Before: take(len(h.Before)), After: take(len(h.After))})
 	}
 	return out
 }
