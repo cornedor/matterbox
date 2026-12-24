@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -907,6 +908,21 @@ func TestPageAddresses(t *testing.T) {
 }
 
 // The sheets of the Jira renderer style .md and .pill too: only in its own box.
+func TestJiraStylesStayInTheirBox(t *testing.T) {
+	c := newClient(t)
+	for _, name := range []string{"content.css", "editor.css"} {
+		resp, err := http.Get(c.base + "/adf/css/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if !strings.HasPrefix(string(b), ".adf-doc {") || !strings.HasSuffix(string(b), "}\n") {
+			t.Errorf("%s is not nested: %.60s", name, b)
+		}
+	}
+}
+
 func TestJiraFiles(t *testing.T) {
 	c := newClient(t)
 	refs := media.Refs(call[issueView](c, "GET", "/jira/HARB-131", nil).Description)
@@ -933,21 +949,6 @@ func TestJiraFiles(t *testing.T) {
 	// An issue shows its own files only, and an error is not kept.
 	if other := get("HARB-128", refs[0].ID); other.StatusCode != http.StatusNotFound || other.Header.Get("Cache-Control") != "" {
 		t.Errorf("a file of another issue answered %d, %v", other.StatusCode, other.Header)
-	}
-}
-
-func TestJiraStylesStayInTheirBox(t *testing.T) {
-	c := newClient(t)
-	for _, name := range []string{"content.css", "editor.css"} {
-		resp, err := http.Get(c.base + "/adf/css/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if !strings.HasPrefix(string(b), ".adf-doc {") || !strings.HasSuffix(string(b), "}\n") {
-			t.Errorf("%s is not nested: %.60s", name, b)
-		}
 	}
 }
 
@@ -1086,5 +1087,40 @@ func TestLaunchCodeSignsInOnce(t *testing.T) {
 		if loc := resp.Header.Get("Location"); step.want == http.StatusSeeOther && (loc != "/feed" || len(resp.Cookies()) != 1) {
 			t.Errorf("signing in led to %q with cookies %v", loc, resp.Cookies())
 		}
+	}
+}
+
+func TestJiraFileRefused(t *testing.T) {
+	const id = "aaaaaaaa-0000-4000-8000-000000000001"
+	for name, tc := range map[string]struct {
+		status, size, want int
+	}{
+		"too large": {http.StatusOK, maxJiraFile + 1, http.StatusRequestEntityTooLarge},
+		"no access": {http.StatusForbidden, 0, http.StatusBadGateway},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /rest/api/3/issue/ABC-1", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"key":"ABC-1","fields":{"attachment":[{"id":"1","filename":"a.png"}],"description":{"type":"doc","content":[{"type":"media","attrs":{"id":"`+id+`"}}]}}}`)
+			})
+			mux.HandleFunc("GET /rest/api/3/attachment/content/1", func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, "/file/"+id+"/binary", http.StatusSeeOther)
+			})
+			mux.HandleFunc("GET /file/", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write(make([]byte, tc.size))
+			})
+			site := httptest.NewServer(mux)
+			defer site.Close()
+			s := &Server{log: slog.New(slog.DiscardHandler), opt: Options{Jira: jira.New(jira.Config{BaseURL: site.URL, Email: "a@b.test", APIToken: "t"})}}
+			r := httptest.NewRequest("GET", jiraMediaPath+"ABC-1/"+id, nil)
+			r.SetPathValue("key", "ABC-1")
+			r.SetPathValue("media", id)
+			w := httptest.NewRecorder()
+			s.serveJiraMedia(w, r)
+			if w.Code != tc.want || w.Header().Get("Cache-Control") != "" {
+				t.Errorf("answered %d, %v", w.Code, w.Header())
+			}
+		})
 	}
 }

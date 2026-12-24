@@ -36,7 +36,7 @@ export function jiraDocs() {
     const mediaSrc = id => '/api/jira-media/' + encodeURIComponent(key) + '/' + encodeURIComponent(id);
     // A video is named, not played.
     const mediaVideo = a => (VIDEO.test(a.alt || '') ? h('div.rte-media-ph', icon('film'), ' ', a.alt) : null);
-    const onImage = (url, name) => openFile({ id: url, url, name: name || 'Picture', kind: 'image' });
+    const onImage = (url, name) => openFile({ url, name: name || 'Picture', kind: 'image' });
     load().then(rte => {
       if (mine !== round) return;
       const view = rte({ doc, site, readOnly: true, onKey, isKey: k => known.has(k.split('-')[0].toUpperCase()), mediaSrc, mediaVideo, onImage, onCopy: text => copyText(text, 'Code copied') });

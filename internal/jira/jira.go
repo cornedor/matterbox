@@ -75,8 +75,8 @@ type Client struct {
 	priorities []Option
 	myself     *User
 
-	mediaMu  sync.Mutex // held while attachments are looked up, see findMedia
-	mediaIDs media.IDs
+	mediaIDs   media.IDs
+	mediaTurns sync.Map // by issue key, see findMedia
 }
 
 // New builds a Client from cfg. The returned client is always non-nil; call
