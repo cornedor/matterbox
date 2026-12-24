@@ -136,7 +136,7 @@ the next and previous file.
 
 An SVG and a JPEG XL are pictures. A browser that can't show JPEG XL gets a file to download. The
 `<>` button in the viewer shows an SVG's source. Nothing in an SVG runs or is fetched, and one
-that is too heavy to draw (over 4 MB, tens of thousands of shapes, many filters or animations)
+that is too heavy to draw (over 4 MB, tens of thousands of shapes, far fewer when it moves, many filters)
 stays a file: its source and the download still work.
 
 A PDF opens in the browser's own viewer, on a phone in a new tab.
