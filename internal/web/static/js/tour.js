@@ -34,7 +34,7 @@ const STEPS = [
     hints: () => [act('open the box', 'switcher'), hint('next mode', 'Tab')] },
   { id: 'tickets', name: 'Tickets', icon: 'ticket', news: 'Jira and GitLab, right in the chat', title: 'Tickets and merge requests, right here',
     text: 'A Jira key or a GitLab or GitHub link gets a live status. Click it to read, comment, change the status or approve, without leaving the chat.',
-    hints: () => [act('open', 'open_reference'), act('status', 'jira_status'), act('approve', 'ref_approve'), !hasTickets() && h('a', { href: '/settings/connections' }, 'Set it up')] },
+    hints: leave => [act('open', 'open_reference'), act('status', 'jira_status'), act('approve', 'ref_approve'), !hasTickets() && h('a', { href: '/settings/connections', onclick: e => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); leave('/settings/connections'); } }, 'Set it up')] },
   { id: 'look', name: 'Look', icon: 'sparkles', news: 'Themes and looks to pick from', title: 'Make it yours', tryIt: () => app.go('/settings/theme'),
     text: () => 'Pick a theme and a look; matterbox changes with you. All ' + theme.presets.length + ' themes, the fonts and the spacing are in the settings.',
     hints: () => [hint('settings', 'mod+,')] },
@@ -105,7 +105,7 @@ export function openTour({ steps = [WELCOME, ...offered()], isNews = false, onCl
     if (scene.film && !isCalm()) player.play(); else { player.rest(); paintPause(); }
     title.textContent = s.title;
     text.textContent = typeof s.text === 'function' ? s.text() : s.text;
-    hints.replaceChildren(...[scene.extra, ...(s.hints ? s.hints() : [])].filter(Boolean));
+    hints.replaceChildren(...[scene.extra, ...(s.hints ? s.hints(to => { m.close(); app.go(to); }) : [])].filter(Boolean));
     tabs.forEach((t, i) => { if (!t) return; t.classList.toggle('on', i === at); if (i === at) t.setAttribute('aria-current', 'step'); else t.removeAttribute('aria-current'); });
     if (at === 0 && document.activeElement === back) next.focus(); // it goes away under the focus
     back.hidden = at === 0;
