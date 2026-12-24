@@ -135,7 +135,7 @@ function fileTile(f, all, channel) {
     // WebKit shows black until it is sent to a moment.
     const el = h('video', { src: url + '#t=0.001', controls: true, preload: 'metadata', style: f.width ? { aspectRatio: f.width + '/' + f.height } : {} });
     el.defaultPlaybackRate = el.playbackRate = speed();
-    const large = () => { const isPaused = el.paused && el.currentTime > .1; el.pause(); openFile(f, all, { channel, time: el.currentTime, isPaused, from: el }); };
+    const large = () => { const isPaused = el.paused && el.currentTime > .1; el.pause(); openFile(f, all, { channel, time: isPaused || !el.paused ? el.currentTime : 0, isPaused, from: el }); };
     return h('figure.file-media', { oncontextmenu }, h('div.file-video', el, h('button.btn.sq.file-large', { type: 'button', tabindex: -1, title: 'Open large', 'aria-label': 'Open large', onclick: large }, icon('maximize-2'))), h('figcaption', f.name));
   }
   if (f.kind === 'audio') return h('figure.file-media', h('audio', { src: url, controls: true, preload: 'metadata' }), h('figcaption', f.name));
