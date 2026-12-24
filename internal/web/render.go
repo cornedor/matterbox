@@ -5,10 +5,12 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"net/http"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/alecthomas/chroma/v2"
@@ -125,6 +127,48 @@ func highlight(code, lang string) string {
 		return html.EscapeString(code)
 	}
 	return buf.String()
+}
+
+// span is one coloured piece of a code block: from and to in UTF-16 units, as
+// a browser counts, and chroma's class for it.
+type span [3]any
+
+const highlightTime = time.Second
+
+// highlightSpans colours a code block of a Jira document, which the page draws
+// itself (js/lib/adf.js).
+func highlightSpans(r *http.Request) (any, error) {
+	in, err := body[struct{ Lang, Code string }](r)
+	if err != nil {
+		return nil, err
+	}
+	out := []span{}
+	lexer := lexers.Get(in.Lang)
+	if in.Lang == "" || lexer == nil || len(in.Code) > maxHighlight {
+		return out, nil
+	}
+	it, err := lexer.Tokenise(&chroma.TokeniseOptions{State: "root"}, in.Code)
+	if err != nil {
+		return out, nil // then it stays plain
+	}
+	// A lexer can take minutes on text made for it: what is not coloured in time stays plain. chroma.Coalesce would
+	// read on without a stop, so pieces of a kind are joined here.
+	at, until := 0, time.Now().Add(highlightTime)
+	for t := it(); t != chroma.EOF && time.Now().Before(until) && r.Context().Err() == nil; t = it() {
+		to := at
+		for _, c := range t.Value {
+			to += utf16.RuneLen(c)
+		}
+		if class := chroma.StandardTypes[t.Type]; class != "" && to > at {
+			if n := len(out) - 1; n >= 0 && out[n][1] == at && out[n][2] == class {
+				out[n][1] = to
+			} else {
+				out = append(out, span{at, to, class})
+			}
+		}
+		at = to
+	}
+	return out, nil
 }
 
 // message renders a post body.

@@ -57,6 +57,10 @@ internal/web/static/fonts — Inter, IBM Plex, Atkinson Hyperlegible Next, Sourc
 internal/web/static/js/lib/icons.js — icons of Lucide. ISC; the text is in
     internal/web/static/vendor/lucide/LICENSE.
 
+github.com/cornedor/adf — draws Jira's documents, with ProseMirror (MIT) and more
+    icons of Lucide (ISC). The texts are in its web/third_party, which
+    `matterbox web` serves under /adf/third_party/.
+
 --------------------------------------------------------------------------------
 
 Binary distributions of matterbox statically link third-party Go modules, whose

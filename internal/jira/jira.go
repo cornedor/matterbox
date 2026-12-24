@@ -119,18 +119,19 @@ func (c *Client) BrowseURL(key string) string {
 // Issue is the flattened, render-ready form of a Jira issue. Description is
 // markdown (converted from ADF); the rest are plain strings ready to label.
 type Issue struct {
-	Key         string
-	Summary     string
-	Type        string
-	Status      string
-	Priority    string
-	Assignee    string
-	Reporter    string
-	Labels      []string
-	Updated     time.Time
-	URL         string
-	Description string
-	StoryPoints string // formatted estimate (e.g. "5", "2.5"), "" when unset
+	Key            string
+	Summary        string
+	Type           string
+	Status         string
+	Priority       string
+	Assignee       string
+	Reporter       string
+	Labels         []string
+	Updated        time.Time
+	URL            string
+	Description    string
+	DescriptionDoc json.RawMessage // the ADF document Description was made of
+	StoryPoints    string          // formatted estimate (e.g. "5", "2.5"), "" when unset
 
 	// Comments is the issue's comment thread (oldest first, the order the API
 	// returns), flattened for display. CommentTotal is the server's total — it
@@ -152,6 +153,7 @@ type Comment struct {
 	Author   string
 	AuthorID string
 	Body     string
+	BodyDoc  json.RawMessage // the ADF document Body was made of
 	Created  time.Time
 }
 
@@ -352,12 +354,13 @@ func statusError(code int, what string, body []byte) error {
 
 func (c *Client) toIssue(a apiIssue) *Issue {
 	iss := &Issue{
-		Key:         a.Key,
-		Summary:     a.Fields.Summary,
-		Labels:      a.Fields.Labels,
-		URL:         c.BrowseURL(a.Key),
-		Description: adf.ToPlainMarkdown(a.Fields.Description),
-		Assignee:    "Unassigned",
+		Key:            a.Key,
+		Summary:        a.Fields.Summary,
+		Labels:         a.Fields.Labels,
+		URL:            c.BrowseURL(a.Key),
+		Description:    adf.ToPlainMarkdown(a.Fields.Description),
+		DescriptionDoc: a.Fields.Description,
+		Assignee:       "Unassigned",
 	}
 	if a.Fields.Status != nil {
 		iss.Status = a.Fields.Status.Name
@@ -383,7 +386,7 @@ func (c *Client) toIssue(a apiIssue) *Issue {
 	if a.Fields.Comment != nil {
 		iss.CommentTotal = a.Fields.Comment.Total
 		for _, ac := range a.Fields.Comment.Comments {
-			cm := Comment{Body: adf.ToPlainMarkdown(ac.Body)}
+			cm := Comment{Body: adf.ToPlainMarkdown(ac.Body), BodyDoc: ac.Body}
 			if ac.Author != nil {
 				cm.Author = ac.Author.DisplayName
 				cm.AuthorID = ac.Author.AccountID
