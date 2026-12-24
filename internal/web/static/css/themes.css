@@ -254,6 +254,10 @@
   --cat-new: #888; --cat-indeterminate: #ccc; --cat-done: #b5e8b0;
   --shadow: 0 8px 30px rgba(0,0,0,.8);
 }
+/* Text is read on --page, the palette's own main background. The bars, the sidebar and the cards in a conversation are
+   --card, the tone its palette has for sidebars. In most presets those are --bg-2 and --bg. */
+:root { --page: var(--bg-2); --card: var(--bg); --frame: var(--card); }
+:root:is([data-theme="solarized-light"], [data-theme="emico-light"]) { --page: var(--bg); --card: var(--bg-2); }
 /* A pressed toggle or filter chip: the accent unless the theme says otherwise. */
 :root { --on-bg: var(--accent-bg); --on-fg: var(--accent); --on-border: var(--accent); }
 :root[data-theme="emico"] { --on-bg: #003c6d; --on-fg: #ffffff; --on-border: #003c6d; }

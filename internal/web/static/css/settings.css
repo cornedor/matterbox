@@ -47,7 +47,7 @@
 
 /* looks, and the conversation that shows them */
 .st-live { position: relative; } .st-live .st-row { scroll-margin-top: 22rem; }
-.lk-preview { position: sticky; top: 0; z-index: 3; margin-bottom: 1rem; border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--bg); box-shadow: 0 .571rem 1rem -.571rem rgb(0 0 0 / .3); overflow: hidden; }
+.lk-preview { position: sticky; top: 0; z-index: 3; margin-bottom: 1rem; border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--page); box-shadow: 0 .571rem 1rem -.571rem rgb(0 0 0 / .3); overflow: hidden; }
 .lk-bar { display: flex; align-items: center; justify-content: space-between; padding: .286rem .286rem .286rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg-2); } .lk-title { font-size: .857rem; color: var(--fg-3); text-transform: uppercase; letter-spacing: .06em; }
 .lk-stage { height: min(19rem, 34vh); } .lk-stage .thread { height: 100%; }
 .lk-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .714rem; margin-top: .429rem; }

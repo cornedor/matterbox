@@ -1,7 +1,7 @@
 /* How messages look: the data-<setting> attributes of js/lib/look.js. The standard values need no rule here, except where
    they are variables. Tokens only. */
-:root { --frame: var(--bg-2); --ring: var(--bg); --ava-r: 50%; --thumb-h: 320px; }
-:root[data-frame="tinted"] { --frame: color-mix(in srgb, var(--accent) 10%, var(--bg-2)); }
+:root { --ring: var(--bg); --ava-r: 50%; --thumb-h: 320px; }
+:root[data-frame="tinted"] { --frame: color-mix(in srgb, var(--accent) 10%, var(--card)); } [data-frame="tinted"] #side { --accent-bg: color-mix(in srgb, var(--accent) 24%, var(--card)); }
 :root[data-corners="sharp"] { --radius: 0px; --radius-pill: 2px; } :root[data-corners="round"] { --radius: 10px; }
 :root[data-pictures="rounded"] { --ava-r: 28%; } :root[data-pictures="square"] { --ava-r: 0; }
 :root[data-thumbs="small"] { --thumb-h: 160px; } :root[data-thumbs="large"] { --thumb-h: 520px; }
@@ -36,7 +36,7 @@
 .fold-who { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fold-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); } .fold-n { flex: none; color: var(--accent); font-weight: 500; }
 
 /* ---- bubbles */
-[data-layout="bubbles"] .tr { --bubble: var(--bg-2); } [data-layout="bubbles"] #panel .tr { --bubble: var(--bg-3); }
+[data-layout="bubbles"] .tr { --bubble: var(--bg-3); }
 [data-layout="bubbles"]:is([data-own="tint"], [data-own="right"]) .tr .msg.me { --bubble: var(--accent-bg); background: none; }
 [data-layout="bubbles"] .tr .msg:not(.system, .ephemeral, .emote, .bot, .folded) .msg-body { position: relative; width: fit-content; max-width: min(88%, 42rem); margin: .143rem 0; padding: .429rem .857rem; border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: calc(var(--radius) * 2.3); background: var(--bubble); }
 [data-layout="bubbles"] .tr .msg:not(.grp) .msg-body { border-start-start-radius: calc(var(--radius) * .67) !important; }
