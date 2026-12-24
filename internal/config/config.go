@@ -136,6 +136,9 @@ type Config struct {
 	// teams and combined channels. Never sent to the server. See
 	// internal/ui/localteam.go.
 	LocalTeams []LocalTeamConfig `yaml:"local_teams"`
+	// HideMessages leaves matching messages out of the transcript and the unread
+	// feed, in this client only. See internal/ui/hidemessages.go.
+	HideMessages []HideMessageConfig `yaml:"hide_messages"`
 	// KaomojiOptions are extra entries for the TUI's /kaomoji picker, listed
 	// after the built-in set.
 	KaomojiOptions []string `yaml:"kaomoji_options"`
@@ -857,6 +860,15 @@ type CombinedChannelConfig struct {
 	Members     []string `yaml:"members"`
 	Channels    []string `yaml:"channels"`
 	HideMembers bool     `yaml:"hide_members"`
+}
+
+// HideMessageConfig is one hide_messages entry. All conditions given must hold,
+// and at least one is required. Author is a username (@ optional), Message a Go
+// regexp, Reaction an emoji shortcode the message carries, from anyone.
+type HideMessageConfig struct {
+	Author   StringList `yaml:"author,omitempty"`
+	Message  string     `yaml:"message,omitempty"`
+	Reaction StringList `yaml:"reaction,omitempty"`
 }
 
 // SummaryConfig holds the settings for the message-summary command. All

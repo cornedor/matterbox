@@ -164,6 +164,9 @@ func runTUI() error {
 	if err := ui.CheckKeybindings(cfg); err != nil {
 		return fmt.Errorf("keybindings: %w", err)
 	}
+	if err := ui.CheckHideMessages(cfg); err != nil {
+		return fmt.Errorf("hide_messages: %w", err)
+	}
 	// Anonymous telemetry, if the user opted in: a no-op otherwise, so there is
 	// nothing to branch on here. Close flushes on the way out — after the
 	// program has released the terminal, so a slow flush can't stall the exit

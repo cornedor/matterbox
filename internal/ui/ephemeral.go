@@ -51,7 +51,7 @@ func (m *Model) applyEphemeralPost(ev *model.WebSocketEvent) tea.Cmd {
 	if !m.isCurrentChannel(p.ChannelId) {
 		return nil
 	}
-	wasAtBottom := m.postIdx >= len(m.posts)-1
+	wasAtBottom := m.selAtTail()
 	m.posts = append(m.posts, p)
 	if wasAtBottom {
 		m.postIdx = len(m.posts) - 1
