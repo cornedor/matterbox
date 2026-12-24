@@ -3,6 +3,7 @@
 import api from './lib/api.js';
 import bus from './lib/bus.js';
 import { keys } from './lib/keys.js';
+import { insist } from './lib/insist.js';
 import { PostList } from './posts.js';
 
 const LISTS_KEPT = 16;       // channels whose posts stay in memory
@@ -18,7 +19,7 @@ export const store = {
     const s = await api.get('/session');
     Object.assign(store, { me: s.me, settings: s.settings, prefs: s.prefs || {}, effects: s.effects || [], kaomoji: s.kaomoji || [], opens: s.opens || {}, demo: !!s.demo, version: s.version, serverURL: s.server_url || '' });
     store.adopt(s);
-    store.adoptDrafts(s.drafts || []);
+    store.adoptDrafts(s.drafts);
     return s;
   },
   adopt(s) {
@@ -27,7 +28,9 @@ export const store = {
     Object.assign(store.people, s.people || {});
   },
 
+  // Without a list the server could not say: what is known stays.
   adoptDrafts(drafts) {
+    if (!drafts) return;
     const gone = new Set(store.drafts.keys());
     for (const d of drafts) { gone.delete(draftKey(d.channel_id, d.root_id)); takeDraft(d); }
     for (const k of gone) { const [channel_id, root_id] = k.split('|'); takeDraft({ channel_id, root_id, message: '' }); }
@@ -184,16 +187,13 @@ function setConnected(on) {
   store.connected = on;
   bus.emit('connection', on);
 }
+let syncing = 0;
 async function resync() {
-  let s;
-  try {
-    s = await api.get('/session');
-    store.adopt(s);
-    store.adoptDrafts(s.drafts || []);
-  } catch (e) {
-    console.error('reload the session', e);
-    return;
-  }
+  const mine = ++syncing;
+  const s = await insist(() => api.get('/session'), () => mine !== syncing, e => console.warn('reload the session', e)).catch(e => { console.error('reload the session', e); });
+  if (!s || mine !== syncing) return;
+  store.adopt(s);
+  store.adoptDrafts(s.drafts);
   for (const l of store.lists.values()) l.stale = true;
   bus.emit('session', s);
   bus.emit('sidebar');

@@ -8,7 +8,7 @@ import { store } from './store.js';
 import { app, outsideSide } from './ctx.js';
 import { openPost } from './channels.js';
 import { content, copyText } from './content.js';
-import { cursorList, bindList, hitRow } from './view_lists.js';
+import { cursorList, bindList, followRows, hitRow } from './view_lists.js';
 import { bindActions } from './actions.js';
 
 const PAGE = 40;
@@ -34,8 +34,9 @@ function searchBox(value, placeholder, run) {
 
 export function mountSearch({ q }, host, bar) {
   const k = keys.scope('search', { when: outsideSide }), box = h('div.page', { tabindex: -1 }), cur = cursorList(host), open = r => openPost(r.post).catch(app.ui.errToast);
+  const live = followRows();
   let limit = PAGE, isGone = false;
-  const go = v => { if (store.settings.ask && v.endsWith('?')) askQuestion(v); else app.go('/search?q=' + encodeURIComponent(v)); };
+  const go = v => { if (store.settings.ask && v.endsWith('?')) askQuestion(v); else app.go('/search?q=' + encodeURIComponent(v), { isFresh: v === q }); };
   const { el, input } = searchBox(q, 'Search every message', go);
   host.replaceChildren(box);
   bar.replaceChildren(el);
@@ -51,8 +52,8 @@ export function mountSearch({ q }, host, bar) {
     let d;
     try { d = await api.get('/search?q=' + encodeURIComponent(q) + '&limit=' + limit); } catch (e) { box.replaceChildren(h('div.empty', e.message)); return; }
     if (isGone) return;
-    const rows = (d.hits || []).map(x => hitRow(x, open));
-    for (const r of rows) for (const b of r.el.querySelectorAll('.msg-body')) markTerms(b, d.terms);
+    const rows = (d.hits || []).map(x => hitRow(x, open, el => { for (const b of el.querySelectorAll('.msg-body')) markTerms(b, d.terms); }));
+    live.set(rows);
     box.replaceChildren(h('div.found.dim', d.note || (rows.length ? plural(rows.length, 'message') + (d.more ? ', and more' : '') + (d.mode === 'semantic' ? ' by meaning' : '') : 'Nothing found')), ...rows.map(r => r.el),
       ...(d.more ? [h('button.btn.more', { type: 'button', onclick: () => { limit += PAGE; run(); } }, 'Show more')] : []),
       ...(!rows.length ? [tips()] : []));
@@ -64,7 +65,7 @@ export function mountSearch({ q }, host, bar) {
   bindActions(k, () => cur.row && cur.row.post, { skip: ['open_thread'], bar: false, element: () => cur.row && cur.row.el });
   box.onclick = e => cur.pick(e.target);
   run();
-  return { title: q ? 'Search: ' + q : 'Search', focus: () => (q ? box : input).focus(), post: () => cur.row && cur.row.post, dispose() { isGone = true; k.dispose(); } };
+  return { title: q ? 'Search: ' + q : 'Search', focus: () => (q ? box : input).focus(), post: () => cur.row && cur.row.post, dispose() { isGone = true; live.dispose(); k.dispose(); } };
 }
 
 // askQuestion opens the page and asks. A question that only stands in the address waits for a press:
@@ -74,6 +75,7 @@ export function askQuestion(q) { wanted = q; app.go('/ask?q=' + encodeURICompone
 
 export function mountAsk({ q }, host, bar) {
   const box = h('div.page.ask', { tabindex: -1 }), k = keys.scope('ask', { when: outsideSide }), cur = cursorList(host), open = r => openPost(r.post).catch(app.ui.errToast);
+  const live = followRows();
   let stop = null, follow = '';
   bar.replaceChildren(h('div.vb-title', 'Ask'), h('span.dim', 'The model searches your messages for the answer.'));
   const input = h('input.input', { type: 'text', placeholder: 'What did we decide about…', 'aria-label': 'Your question', autocomplete: 'off' });
@@ -102,7 +104,8 @@ export function mountAsk({ q }, host, bar) {
         out.replaceChildren(content(m.answer));
         const rows = (m.hits || []).map(x => hitRow(x, open));
         if (rows.length) hits.replaceChildren(h('h3', 'It rests on'), ...rows.map(r => r.el));
-        cur.set(rows, () => false);
+        live.set(rows);
+        cur.set(rows);
       }, stop.signal);
     } catch (e) { state.classList.add('err'); state.lastChild.textContent = e.name === 'AbortError' ? 'Stopped' : e.message; }
     stop = null;
@@ -115,5 +118,5 @@ export function mountAsk({ q }, host, bar) {
   bindActions(k, () => cur.row && cur.row.post, { skip: ['open_thread'], bar: false, element: () => cur.row && cur.row.el });
   if (q && q === wanted) ask(q); else input.value = q || '';
   wanted = '';
-  return { title: 'Ask', focus: () => input.focus(), post: () => cur.row && cur.row.post, dispose() { if (stop) stop.abort(); k.dispose(); } };
+  return { title: 'Ask', focus: () => input.focus(), post: () => cur.row && cur.row.post, dispose() { if (stop) stop.abort(); live.dispose(); k.dispose(); } };
 }

@@ -304,9 +304,25 @@ function cycleFocus(d) {
 }
 
 // ---- news while the window is in the background
+// Tabs tell each other which one has the focus: another one is silent about what its reader sees come in.
+const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('mb:tabs') : null;
+let isReadElsewhere = false;
+function watchTabs() {
+  if (!tabs) return;
+  const tell = on => tabs.postMessage(on ? 'read' : 'left');
+  tabs.onmessage = ({ data }) => { if (data !== 'who') isReadElsewhere = data === 'read'; else if (document.hasFocus()) tell(true); };
+  window.addEventListener('focus', () => { isReadElsewhere = false; tell(true); });
+  for (const ev of ['blur', 'pagehide']) window.addEventListener(ev, () => tell(false));
+  tabs.postMessage('who');
+}
+// The day in a line over the messages is a word: at midnight today is yesterday.
+function watchDay() {
+  const now = new Date(), next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  setTimeout(() => { for (const l of store.lists.values()) if (l.watched) l.watched(); watchDay(); }, next - now + 1000);
+}
 function onPost({ post, mentioned }) {
   const c = store.channel(post.channel_id);
-  if (post.user_id === store.me || !c || (document.visibilityState === 'visible' && document.hasFocus())) return;
+  if (post.user_id === store.me || !c || isReadElsewhere || (document.visibilityState === 'visible' && document.hasFocus())) return;
   if (!mentioned && (c.type !== 'D' || c.muted)) return;
   notifier.notify('@' + post.user + (c.type === 'D' ? '' : ' in ' + channelPath(c.id)), snippet(post).slice(0, NOTE_CHARS), { tag: post.id, icon: avatarURL(store.person(post.user_id)), onclick: () => openPost(post) });
 }
@@ -360,6 +376,8 @@ async function start() {
   nav.init();
   keybar.install(app);
   dropZone();
+  watchTabs();
+  watchDay();
   bus.on('post', onPost);
   bus.on('dialog', interactiveDialog);
   bus.on('panel:closed', () => {

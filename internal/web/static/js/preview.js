@@ -116,7 +116,12 @@ function show(f, stage, opts) {
   if (f.kind === 'model') return plain(model(f, stage));
   if (f.kind === 'audio') stage.append(h('audio', { src: url(f), controls: true, autoplay: !opts.isPaused }));
   else if (f.kind === 'pdf') stage.append(h('iframe.lb-pdf', { src: url(f) + '#navpanes=0', title: f.name }));
-  else text(f, stage).catch(e => stage.replaceChildren(h('div.empty', e.message)));
+  else {
+    let isGone = false; // the next file is in this box by then
+    const put = el => { if (!isGone) stage.replaceChildren(el); };
+    text(f, put).catch(e => put(h('div.empty', e.message)));
+    return plain(() => { isGone = true; });
+  }
   return plain();
 }
 
@@ -230,17 +235,17 @@ function model(f, stage) {
   return () => { gone = true; stage.onwheel = null; };
 }
 
-async function text(f, stage) {
-  stage.append(h('div.empty', 'Loading…'));
-  if (f.size > MAX_TEXT) { stage.replaceChildren(h('div.empty', 'This file is too large to show here (' + bytes(f.size) + ').')); return; }
+async function text(f, put) {
+  put(h('div.empty', 'Loading…'));
+  if (f.size > MAX_TEXT) { put(h('div.empty', 'This file is too large to show here (' + bytes(f.size) + ').')); return; }
   const res = await fetch(url(f));
   if (!res.ok) throw new Error('The file could not be loaded');
   const t = await res.text();
-  if (/\.(csv|tsv)$/i.test(f.name)) { stage.replaceChildren(h('div.lb-doc', table(t, /\.tsv$/i.test(f.name) ? '\t' : ''))); return; }
+  if (/\.(csv|tsv)$/i.test(f.name)) { put(h('div.lb-doc', table(t, /\.tsv$/i.test(f.name) ? '\t' : ''))); return; }
   const lang = /\.md$/i.test(f.name) ? '' : (f.name.split('.').pop() || 'text');
   const fence = '`'.repeat(Math.max(3, ...[...t.matchAll(/`+/g)].map(m => m[0].length + 1)));
   const { html } = await api.post('/preview', { text: lang ? fence + lang + '\n' + t + '\n' + fence : t });
-  stage.replaceChildren(content(html, 'div.lb-doc.md'));
+  put(content(html, 'div.lb-doc.md'));
 }
 // csvRows splits CSV text: quotes hold separators, newlines and doubled quotes.
 export function csvRows(t, sep) {

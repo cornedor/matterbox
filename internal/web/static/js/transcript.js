@@ -10,6 +10,7 @@ import { dayKey, dayName } from './lib/fmt.js';
 import api from './lib/api.js';
 import { store } from './store.js';
 import { app } from './ctx.js';
+import { insist } from './lib/insist.js';
 import { message, folded } from './message.js';
 import { ACTIONS, allowed, run, postMenu, labelOf } from './actions.js';
 
@@ -131,14 +132,14 @@ export class Transcript {
     this.above = from > 0;
     this.below = to < entries.length;
     this.folds.clear();
-    if (this.above) items.push(this.line('more', 'before', 'Loading older messages…')); else if (!this.thread) items.push(this.topLine());
+    if (this.above) items.push(this.line('more', 'before', 'Loading older messages…')); else if (!this.thread || this.failed) items.push(this.topLine());
     for (const e of entries.slice(from, to)) {
       if (e.day) items.push(this.line('day', dayKey(e.p.create_at), dayName(e.p.create_at)));
       if (e.isNew) items.push(this.line('new', 'new', 'New'));
       items.push(e.fold ? this.foldRow(e.fold, used) : this.row(e.p, this.options(e, before), used, fresh));
       before = e;
     }
-    if (this.below || this.list.moreAfter) items.push(this.line('more', 'after', 'Loading newer messages…'));
+    if (!this.below && this.failed && this.failed.side === 'after') items.push(this.failedLine()); else if (this.below || this.list.moreAfter) items.push(this.line('more', 'after', 'Loading newer messages…'));
     if (!entries.length && this.list.loaded) items.push(h('div.tr-empty', icon('message-circle'), h('p', 'No messages here yet. Say something!')));
     this.place(items);
     for (const k of this.rows.keys()) if (!used.has(k) && !k.startsWith('line:')) this.rows.delete(k);
@@ -158,7 +159,17 @@ export class Transcript {
     this.isFilling = true;
     requestAnimationFrame(() => setTimeout(() => { if (this.isBrief && !this.gone) rest(); }));
   }
+  // fail says at that end that loading did not work, with a way to try again; until then it is not tried by itself.
+  fail(side, text, again) { this.failed = { side, text, again: () => { this.failed = null; this.render(); again(); } }; this.paint(); }
+  failedLine() { return h('div.tr-line.failed', h('span', this.failed.text, ' ', h('button.btn', { type: 'button', onclick: this.failed.again }, 'Try again'))); }
+  // open loads the list. What is here already stays on screen while it is tried again.
+  open() {
+    const isOver = () => this.gone || (this.list.loaded && !this.list.stale), say = e => this.fail('before', this.list.posts.length ? 'These messages may not be the latest.' : 'Could not be loaded: ' + e.message, () => this.open().catch(app.ui.errToast));
+    return insist(() => this.list.open(), isOver, say).then(() => { if (this.failed && !this.gone) { this.failed = null; this.render(); } }, e => { say(e); throw e; });
+  }
+  loadMore(side) { return () => this.list[side === 'before' ? 'older' : 'newer']().catch(e => this.fail(side, 'Could not be loaded: ' + e.message, this.loadMore(side))); }
   topLine() {
+    if (this.failed && this.failed.side === 'before') return this.failedLine();
     if (this.list.moreBefore) return this.line('more', 'before', this.list.loaded ? 'Loading older messages…' : 'Loading…');
     const c = store.channel(this.list.id);
     return this.line('start', 'start', c && c.purpose ? 'The beginning · ' + c.purpose : 'The beginning of this conversation');
@@ -231,7 +242,7 @@ export class Transcript {
     (isClipped ? this.expanded : this.folded).add(id);
     (isClipped ? this.folded : this.expanded).delete(id);
     this.rows.delete(id);
-    if (!isClipped) this.stuck = false;
+    this.stuck = false; // else the end of a long message comes on screen
     this.render();
   }
 
@@ -250,15 +261,16 @@ export class Transcript {
     this.list.scrolledUp = !this.stuck;
     if (this.stuck !== this.told && this.onStick) { this.told = this.stuck; this.onStick(this.stuck); }
     if (this.stuck && this.onSeen) this.onSeen();
+    if (this.onMoved) this.onMoved();
     const near = Math.max(NEAR, this.el.clientHeight), isTop = this.el.scrollTop < near, isEnd = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < near;
     // The rows that come next are drawn at once: a frame later the scroll may be past them.
     if ((isTop && this.above) || (isEnd && this.below)) {
       if (!isDrawn) { this.isShifting = true; this.render(); this.isShifting = false; }
       return;
     }
-    if (this.thread || !this.list.loaded) return;
-    if (isTop && this.list.moreBefore) this.list.older().catch(app.ui.errToast);
-    if (isEnd && this.list.moreAfter) this.list.newer().catch(app.ui.errToast);
+    if (this.thread || !this.list.loaded || this.failed) return;
+    if (isTop && this.list.moreBefore) this.loadMore('before')();
+    if (isEnd && this.list.moreAfter) this.loadMore('after')();
   }
   // anchor is the row to keep in place: the first that starts on screen, for the one above it may get another height (it
   // loses its name when what came before it turns out to be from the same person).
@@ -284,7 +296,8 @@ export class Transcript {
     this.render();
   }
   // reload fetches what is on screen again: the latest messages, or those around the place scrolled to.
-  async reload() {
+  reload() { return insist(() => this.again(), () => this.gone || !this.list.stale, e => app.ui.toast('Not everything could be loaded: ' + e.message, { kind: 'err' })); }
+  async again() {
     const at = this.stuck ? null : this.anchor(), p = at && this.list.find(at.id);
     if (p && !p.pending && p.kind !== 'ephemeral') await this.list.around(p.id); else await this.list.open();
   }

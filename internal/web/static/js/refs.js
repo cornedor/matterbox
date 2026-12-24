@@ -66,8 +66,10 @@ function jira({ key, scope, hasFocus }) {
     if (v !== null) await update({ points: v.trim() }, v.trim() ? v.trim() + ' points' : 'Points cleared');
   }
   async function write(to) {
-    const text = await app.ui.prompt({ title: to ? 'Reply to ' + to.author : 'Comment on ' + key, multiline: true, ok: 'Comment' });
-    if (text && text.trim()) await st.change(() => api.post(base + '/comments', { text, ...(to ? { mention: { id: to.author_id, name: to.author } } : {}) }), 'Comment added');
+    let d = null;
+    const submit = async text => { if (text.trim()) d = await api.post(base + '/comments', { text, ...(to ? { mention: { id: to.author_id, name: to.author } } : {}) }); };
+    const text = await app.ui.prompt({ title: to ? 'Reply to ' + to.author : 'Comment on ' + key, multiline: true, ok: 'Comment', submit });
+    if (text && text.trim()) await st.change(async () => d, 'Comment added');
   }
   const lastComment = () => { const l = (st.data && st.data.comments) || []; if (l.length) write(l[l.length - 1]); else app.ui.toast('No comments to reply to'); };
   const o = { group: 'Jira', when: () => hasFocus() && !!st.data }, run = fn => () => fn().catch(app.ui.errToast);

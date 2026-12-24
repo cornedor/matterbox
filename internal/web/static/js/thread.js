@@ -9,7 +9,7 @@ import { PostList } from './posts.js';
 import { Transcript } from './transcript.js';
 import { Composer } from './composer.js';
 import { bindActions } from './actions.js';
-import { bindMoves, pendingPost, typingLine } from './view_channel.js';
+import { bindMoves, pendingPost, settle, typingLine } from './view_channel.js';
 import { channelTitle } from './channels.js';
 import { snippet } from './message.js';
 import { threadPanel } from './stage.js';
@@ -21,14 +21,13 @@ export function thread({ channel, root, reply, focusPost, scope, hasFocus }) {
   const title = h('span', 'Thread'), follow = h('button.btn.ghost.sq', { onclick: toggleFollow });
   const composer = new Composer({
     channel, root, placeholder: 'Reply…',
-    onPending: body => pendingPost([list, ...store.listsFor(channel).filter(l => l !== list)], body),
-    onSent: (pending, p) => { settle(pending, p); tr.stuck = true; tr.paint(); },
+    onPending: body => { const p = pendingPost([list, ...store.listsFor(channel).filter(l => l !== list)], body); tr.stuck = true; tr.paint(); return p; },
+    onSent: (pending, p) => settle(channel, pending, p),
     onLeave: () => tr.el.focus(),
   });
   const typing = typingLine(channel, root);
   const el = h('div.thread', tr.el, typing.el, composer.el);
 
-  function settle(pending, p) { for (const l of store.listsFor(channel)) { if (pending) l.remove(pending.id); if (p) l.add(p); } }
   function refresh() {
     const c = store.channel(channel), n = Math.max(0, list.posts.filter(p => !p.delete_at).length - 1);
     title.replaceChildren('Thread ', h('span.dim', (c ? channelTitle(c) : '') + (n ? ' · ' + n + (n === 1 ? ' reply' : ' replies') : '')));
@@ -51,14 +50,15 @@ export function thread({ channel, root, reply, focusPost, scope, hasFocus }) {
   bindMoves(scope, tr, active);
   bindActions(scope, () => tr.current, { when: active, skip: ['open_thread'], element: () => tr.element() });
   scope.act('compose', () => composer.focus(), { group: 'Thread', when: active, bar: 'write' });
-  const offs = [bus.on('follow', d => { if (d.root_id === root) { list.following = d.following; refresh(); } }), bus.on('resync', () => list.open().catch(app.ui.errToast))];
+  const offs = [bus.on('follow', d => { if (d.root_id === root) { list.following = d.following; refresh(); } }), bus.on('resync', () => { list.stale = true; tr.open().catch(app.ui.errToast); }),
+    bus.on('post_deleted', p => { if (p.id === root) composer.lock('This message was deleted'); })];
   refresh();
-  list.open().then(() => {
+  if (reply && !focusPost) composer.replyTo(reply); // before it is loaded: what is typed meanwhile is for it
+  tr.open().then(() => {
     refresh();
     const target = focusPost || (reply && reply.id);
     if (target && target !== root) tr.show(target).catch(app.ui.errToast);
-    if (reply && !focusPost) composer.replyTo(reply);
-  }).catch(e => { el.replaceChildren(h('div.empty', e.message)); });
+  }).catch(app.ui.errToast);
   return {
     title, actions: follow, el, tr, composer, list, refresh,
     keep: () => { const p = list.find(root); return threadPanel(channel, root, p && snippet(p)); },
