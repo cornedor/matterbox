@@ -34,6 +34,7 @@ The rest of the directory:
 | `mm_token.json` | the Mattermost session token (`matterbox login` writes it) |
 | `messages.db` | the local message cache + FTS5 index + embeddings — see [the message database](database.md) |
 | `templates.json` | composer templates (`/tmpl`) |
+| `web_token`, `web_prefs.json` | the browser's sign-in token and its looks — see [the web page](web.md) |
 | `channel_stats.json`, `picker_stats.json` | usage counts that order the channel switcher and pickers |
 | `tui.sock` | control socket a running TUI listens on (`matterbox open`, the daemon's "are you reading this?" check) |
 

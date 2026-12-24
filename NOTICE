@@ -45,6 +45,19 @@ internal/welcome/demo.xm — "Paradox #3"
         https://web.archive.org/web/20170707150701/https://razor1911.com/dubmood/old-index.html
 
 --------------------------------------------------------------------------------
+Fonts and icons of the web page
+--------------------------------------------------------------------------------
+
+`matterbox web` serves these files from the binary, each under its own licence:
+
+internal/web/static/fonts — Inter, IBM Plex, Atkinson Hyperlegible Next, Source
+    Sans 3, Source Code Pro, Lexend, JetBrains Mono, Fira Code, Cascadia Code.
+    SIL Open Font License 1.1; the texts are in fonts/LICENSES.
+
+internal/web/static/js/lib/icons.js — icons of Lucide. ISC; the text is in
+    internal/web/static/vendor/lucide/LICENSE.
+
+--------------------------------------------------------------------------------
 
 Binary distributions of matterbox statically link third-party Go modules, whose
 licenses are reproduced in the THIRD_PARTY_LICENSES file shipped alongside the

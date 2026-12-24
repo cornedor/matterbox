@@ -966,8 +966,8 @@ never derived from data.
 
 `channels`, `decode`, `digest`, `embed`, `github`, `keys`, `listen`, `login`,
 `mark-read`, `open`, `react`, `read`, `register-handler`, `reply`, `rules`,
-`search`, `send`, `thread`, `unread`, `upgrade`, `url-handler`, `welcome`,
-`whoami`
+`search`, `send`, `thread`, `unread`, `upgrade`, `url-handler`, `web`,
+`welcome`, `whoami`
 
 ## Checking for yourself
 

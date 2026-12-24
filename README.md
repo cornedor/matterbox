@@ -21,6 +21,9 @@ Screenshots, the feature tour, and the docs live at **[matterbox.work](https://m
   (Ghostty, kitty, WezTerm), images and GIFs are drawn inline in the transcript and
   actually play, custom emoji included. Short clips too, on a build with video support.
   SVGs are rendered at the size they are shown at; text inside them is not drawn.
+- **In the browser too** — `matterbox web` serves the same client as a page, with the
+  terminal's keys, 28 themes and a phone layout; `matterbox web --demo` shows it without
+  an account. [docs/web.md](docs/web.md).
 - **Scriptable CLI** — read, send, and search from the shell, `--json` on most
   commands, completion for zsh/bash/fish.
 - **Feed** — every unread message across channels and DMs in one list.
@@ -112,6 +115,7 @@ and scripting:
 | `matterbox reply <message-id> [message...]` | Reply in a message's thread |
 | `matterbox react <message-id> <emoji> [emoji...]` | React to a message |
 | `matterbox thread status\|follow\|unfollow <message-id>` | Check, follow or unfollow a message's thread |
+| `matterbox web` | Open matterbox in the browser ([docs/web.md](docs/web.md)) |
 | `matterbox read [channel]` | Print recent messages |
 | `matterbox unread` | List unread messages, grouped by channel |
 | `matterbox mark-read <channel>...` | Clear unread on one or more channels |
@@ -232,4 +236,5 @@ assistance under human review.
 One piece of art in here belongs to someone else and keeps its own terms, recorded
 in [NOTICE](NOTICE), which grants the GPL exception that lets a binary carry it: the
 `--demo` soundtrack is "Paradox #3" by **dubmood / Razor1911**. Release binaries also
-ship a `THIRD_PARTY_LICENSES` file covering every Go module linked into them.
+ship a `THIRD_PARTY_LICENSES` file covering every Go module linked into them. The web page
+carries fonts (OFL) and icons (ISC) of others, also listed in NOTICE.

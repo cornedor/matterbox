@@ -1,0 +1,79 @@
+/* How messages look: the data-<setting> attributes of js/lib/look.js. The standard values need no rule here, except where
+   they are variables. Tokens only. */
+:root { --frame: var(--bg-2); --ring: var(--bg); --ava-r: 50%; --thumb-h: 320px; }
+:root[data-frame="tinted"] { --frame: color-mix(in srgb, var(--accent) 10%, var(--bg-2)); }
+:root[data-corners="sharp"] { --radius: 0px; --radius-pill: 2px; } :root[data-corners="round"] { --radius: 10px; }
+:root[data-pictures="rounded"] { --ava-r: 28%; } :root[data-pictures="square"] { --ava-r: 0; }
+:root[data-thumbs="small"] { --thumb-h: 160px; } :root[data-thumbs="large"] { --thumb-h: 520px; }
+
+/* ---- who is there, on the picture; by the name where there is no picture */
+.dot.unknown { display: none; }
+.msg-ava .dot { position: absolute; right: -1px; bottom: -1px; box-shadow: 0 0 0 2px var(--ring); } .msg-ava .dot.offline { background: var(--ring); }
+.msg-head > .dot { display: none; } .msg-head > .dot, .msg-who .dot { width: .5rem; height: .5rem; border-width: 1.5px; align-self: center; }
+
+/* ---- names. The hue is the person's; lightness and chroma keep it readable on every theme */
+[data-names="on"] :is(.msg-name, .tinted) { color: light-dark(oklch(.44 .1 var(--hue)), oklch(.83 .1 var(--hue))); }
+[data-names="on"][data-theme="mono"] :is(.msg-name, .tinted) { color: var(--fg); }
+
+/* ---- your own */
+:where([data-own="tint"], [data-own="right"][data-layout="compact"]) :where(.tr) :where(.msg).me, :where([data-own="right"]) :where(.thread .tr) :where(.msg).me { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
+[data-own="right"]:not([data-layout="compact"]) .chan .msg.me { flex-direction: row-reverse; padding-inline: calc(var(--pad) * 2) calc(var(--pad) * 1.5); }
+[data-own="right"]:not([data-layout="compact"]) .chan .msg.me > .msg-main { display: flex; flex-direction: column; align-items: flex-end; }
+[data-own="right"]:not([data-layout="compact"]) .chan .msg.me .msg-tools { right: auto; left: calc(var(--pad) * 1.5); }
+[data-own="right"]:not([data-layout="compact"]) .chan .msg.me :is(.msg-body, .linkcard, .attach) { max-width: min(80%, 42rem); }
+[data-own="right"]:not([data-layout="compact"]) .chan .msg.me :is(.msg-reacts, .files, .msg-refs) { justify-content: flex-end; }
+
+/* ---- threads: a line under every message that has answers, in the gap left of the pictures below it */
+.thread .msg::before { content: ""; position: absolute; top: -.286rem; bottom: 0; left: calc(var(--pad) * 1.5 + 1.143rem - 1px); width: calc(var(--depth, 0) * 1.429rem - 2px); pointer-events: none; background: repeating-linear-gradient(90deg, var(--bg-4) 0 2px, transparent 2px 1.429rem); }
+[data-threads="indent"] .thread .msg::before { display: none; }
+[data-threads="colour"] .thread .msg::before { background: linear-gradient(90deg, var(--accent) 0 2px, transparent 2px 1.429rem, var(--ok) 1.429rem calc(1.429rem + 2px), transparent 0 2.857rem, var(--warn) 2.857rem calc(2.857rem + 2px), transparent 0 4.286rem, var(--err) 4.286rem calc(4.286rem + 2px), transparent 0 5.714rem, var(--info) 5.714rem calc(5.714rem + 2px), transparent 0 7.143rem, var(--fg-3) 7.143rem calc(7.143rem + 2px), transparent 0); }
+
+/* ---- replies in the channel */
+.chan .msg.reply::before { content: ""; position: absolute; top: -.286rem; bottom: 0; left: calc(var(--pad) * 1.5 + .714rem); width: 2px; background: var(--bg-4); pointer-events: none; }
+.msg.folded { align-items: center; padding-block: .143rem; margin-top: 0; color: var(--fg-2); }
+.msg-fold { display: flex; align-items: center; gap: .429rem; max-width: 100%; padding: .143rem 0; border: 0; background: none; font: inherit; font-size: .929rem; color: inherit; text-align: left; cursor: pointer; } .msg-fold:hover { color: var(--fg); }
+.msg-fold b { font-weight: 600; color: var(--fg); } .fold-faces { flex: none; display: inline-flex; } .fold-faces .avatar + .avatar { margin-left: -.357rem; } .fold-faces .avatar { box-shadow: 0 0 0 2px var(--bg); }
+.fold-who { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fold-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); } .fold-n { flex: none; color: var(--accent); font-weight: 500; }
+
+/* ---- bubbles */
+[data-layout="bubbles"] .tr { --bubble: var(--bg-2); } [data-layout="bubbles"] #panel .tr { --bubble: var(--bg-3); }
+[data-layout="bubbles"]:is([data-own="tint"], [data-own="right"]) .tr .msg.me { --bubble: var(--accent-bg); background: none; }
+[data-layout="bubbles"] .tr .msg:not(.system, .ephemeral, .emote, .bot, .folded) .msg-body { position: relative; width: fit-content; max-width: min(88%, 42rem); margin: .143rem 0; padding: .429rem .857rem; border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: calc(var(--radius) * 2.3); background: var(--bubble); }
+[data-layout="bubbles"] .tr .msg:not(.grp) .msg-body { border-start-start-radius: calc(var(--radius) * .67) !important; }
+[data-layout="bubbles"][data-own="right"] .chan .msg.me:not(.grp) .msg-body { border-start-start-radius: calc(var(--radius) * 2.3) !important; border-start-end-radius: calc(var(--radius) * .67) !important; }
+[data-layout="bubbles"] .tr .msg { padding-bottom: 0; } [data-layout="bubbles"] .tr .msg:not(.grp) { margin-top: .571rem; }
+[data-layout="bubbles"] .tr .msg-quote { margin: .143rem 0; padding: .214rem .714rem; border-left: 2px solid var(--accent); border-radius: 0 var(--radius) var(--radius) 0; background: color-mix(in srgb, var(--bg-3) 60%, transparent); } [data-layout="bubbles"] .msg-quote > .ico { display: none; }
+[data-layout="bubbles"] .tr .msg-body pre { background: color-mix(in srgb, var(--fg) 6%, var(--bubble)); }
+/* a mask would fade the bubble too: fade the text into it instead */
+[data-layout="bubbles"] .msg:not(.system, .ephemeral, .emote, .bot) .clipped { -webkit-mask-image: none; mask-image: none; } [data-layout="bubbles"] .msg:not(.system, .ephemeral, .emote, .bot) .clipped::after { content: ""; position: absolute; inset: auto 0 0; height: 4rem; background: linear-gradient(transparent, var(--bubble)); pointer-events: none; }
+
+/* ---- compact: the time, the name and the text in columns; in a narrow place the name and the time on a line above */
+[data-layout="compact"] .tr { container: tr / inline-size; }
+.msg.cols { display: grid; grid-template-columns: 3rem 9rem minmax(0, 1fr) auto; gap: 0 .714rem; align-items: baseline; padding-block: 1px; } .msg.cols:not(.grp) { margin-top: 0; }
+.msg-who { display: flex; align-items: baseline; justify-content: flex-end; gap: .429rem; min-width: 0; color: var(--fg-3); } .msg-who .msg-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .msg-who .ico { align-self: center; }
+.msg.cols.me .msg-name { color: var(--accent); } .msg.cols.grp > :is(.msg-who, .msg-t) { visibility: hidden; } .msg.cols.grp:is(:hover, .sel) > .msg-t { visibility: visible; }
+.msg-marks { display: flex; align-items: baseline; gap: .429rem; } .msg.cols .msg-replies { padding-block: 0; }
+/* the lines of a thread stand left of the columns there */
+.thread .msg.cols::before { left: calc(var(--pad) * 1.5 + .357rem); }
+@container tr (max-width: 40em) {
+  .msg.cols { display: flex; flex-wrap: wrap; gap: 0 .5rem; } .msg.cols:not(.grp) { margin-top: .286rem; } .msg.cols > .msg-main { flex: 1 0 100%; order: 2; } .msg.cols > .msg-who { order: 0; } .msg.cols > .msg-t { order: 1; }
+  .msg.cols.grp > :is(.msg-who, .msg-t), .msg.cols.folded > :is(.msg-who, .msg-t) { display: none; } .msg.cols > .msg-marks { order: 1; }
+}
+
+/* ---- no pictures */
+[data-pictures="off"] .tr .msg:not(.grp, .cols, .folded, .system) > .msg-gut { display: none; } [data-pictures="off"] .tr .msg-head > .dot { display: inline-block; }
+[data-pictures="off"] .tr .msg:is(.folded, .system) > .msg-gut { width: auto; }
+[data-pictures="off"] .tr .msg.grp > .msg-gut { position: absolute; right: calc(var(--pad) * 1.5); width: auto; }
+[data-pictures="off"] .fold-faces { display: none; }
+
+/* ---- times */
+[data-times="all"] .tr .msg.grp .msg-t { visibility: visible; }
+@media (hover: hover) { [data-times="hover"] .tr .msg:not(:hover, .sel) .msg-t { visibility: hidden; } }
+
+/* ---- width. In a panel that is narrower already, nothing changes */
+[data-width="reading"] .tr .msg-main { max-width: 44rem; }
+[data-width="centred"] { --aside: max(0px, calc((100% - 56rem) / 2)); }
+[data-width="centred"] .tr-in { padding-inline: var(--aside); } [data-width="centred"] .typing { padding-inline: calc(var(--aside) + var(--pad) * 2); }
+[data-width="centred"] .cm { padding-inline: calc(var(--aside) + var(--pad) * 1.5); } [data-width="centred"] :is(.cp, .cm-hint) { left: calc(var(--aside) + var(--pad) * 1.5); right: calc(var(--aside) + var(--pad) * 1.5); }
+
+@media (max-width: 700px) { .thread .msg { padding-left: calc(var(--pad) * 1.5 + var(--depth, 0) * .857rem); } .thread .msg::before { left: calc(var(--pad) * 1.5 + 1px); width: calc(var(--depth, 0) * .857rem - 2px); background: repeating-linear-gradient(90deg, var(--bg-4) 0 2px, transparent 2px .857rem); } [data-threads="colour"] .thread .msg::before { background: repeating-linear-gradient(90deg, var(--accent) 0 2px, transparent 2px .857rem, var(--ok) .857rem calc(.857rem + 2px), transparent 0 1.714rem, var(--warn) 1.714rem calc(1.714rem + 2px), transparent 0 2.571rem); } }

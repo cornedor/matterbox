@@ -808,7 +808,7 @@ var CLICommands = []string{
 	"welcome", "login", "url-handler", "register-handler", "github", "send",
 	"reply", "react", "thread", "read", "unread", "mark-read", "open", "search",
 	"channels", "digest", "whoami", "embed", "listen", "rules", "keys",
-	"decode", "upgrade",
+	"decode", "upgrade", "web",
 }
 
 // reportableKeySet indexes ReportableKeys for the lookup below.
