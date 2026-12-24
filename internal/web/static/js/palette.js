@@ -6,6 +6,7 @@ import { fuzzy } from './lib/fuzzy.js';
 import { shortTime } from './lib/fmt.js';
 import api from './lib/api.js';
 import { store } from './store.js';
+import { askQuestion } from './view_search.js';
 import { app } from './ctx.js';
 import { channelIcon, directMessage, openChannel, openPost, personAvatar, statusDot } from './channels.js';
 import { commands } from './commands.js';
@@ -53,7 +54,7 @@ function commandRows(q) {
   }));
 }
 async function hits(q) {
-  const all = { run: () => app.go(isQuestion(q) ? '/ask?q=' + encodeURIComponent(q) : '/search?q=' + encodeURIComponent(q)), el: [icon(isQuestion(q) ? 'sparkles' : 'search'), h('span.pal-title', isQuestion(q) ? 'Ask: ' + q : 'All results for “' + q.trim() + '”')] };
+  const all = { run: () => (isQuestion(q) ? askQuestion(q) : app.go('/search?q=' + encodeURIComponent(q))), el: [icon(isQuestion(q) ? 'sparkles' : 'search'), h('span.pal-title', isQuestion(q) ? 'Ask: ' + q : 'All results for “' + q.trim() + '”')] };
   if (isQuestion(q)) return [all];
   const d = await api.get('/search?q=' + encodeURIComponent(q) + '&limit=' + HITS);
   return [all, ...(d.hits || []).map(x => {

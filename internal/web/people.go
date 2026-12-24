@@ -148,17 +148,17 @@ func (s *Server) serveAvatar(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	b, err := s.files.get("avatar:"+id+":"+r.URL.Query().Get("v"), func() ([]byte, error) { return s.client.ProfileImage(r.Context(), id) })
 	if err != nil {
-		writeErr(w, err)
+		s.refuse(w, r, err)
 		return
 	}
-	serveImage(w, b)
+	s.serveImage(w, r, b)
 }
 
 // serveImage writes bytes that must be a bitmap: an SVG would run as a page.
-func serveImage(w http.ResponseWriter, b []byte) {
+func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, b []byte) {
 	ct := http.DetectContentType(b)
 	if !strings.HasPrefix(ct, "image/") {
-		writeErr(w, httpError{http.StatusUnsupportedMediaType, "not an image"})
+		s.refuse(w, r, httpError{http.StatusUnsupportedMediaType, "not an image"})
 		return
 	}
 	h := w.Header()

@@ -150,8 +150,7 @@ func (s *Server) api(pattern string, h handler) {
 		defer cancel()
 		v, err := h(r.WithContext(ctx))
 		if err != nil {
-			s.log.Warn("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
-			writeErr(w, err)
+			s.refuse(w, r, err)
 			return
 		}
 		writeJSON(w, r, v)
@@ -177,6 +176,14 @@ func (e httpError) Error() string { return e.msg }
 func badRequest(msg string) error  { return httpError{http.StatusBadRequest, msg} }
 func notFound(msg string) error    { return httpError{http.StatusNotFound, msg} }
 func unavailable(msg string) error { return httpError{http.StatusServiceUnavailable, msg} }
+
+// refuse logs and answers a request that failed.
+func (s *Server) refuse(w http.ResponseWriter, r *http.Request, err error) {
+	if !errors.Is(err, context.Canceled) { // the browser left
+		s.log.Warn("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	}
+	writeErr(w, err)
+}
 
 // writeErr answers with the error's own status: ours, Mattermost's for a
 // request it refused, else 502.

@@ -142,7 +142,7 @@ func StreamSummary(ctx context.Context, cfg config.SummaryConfig, username, tran
 	m := Model{summaryEndpoint: cfg.Endpoint, summaryAPIKey: cfg.APIKey, summaryModel: cfg.Model, summaryPrompt: cfg.Prompt}
 	m.summary.username = username
 	system, user := m.buildSummaryMessages(transcript)
-	msg := m.openSummaryStreamCmd(0, system, user)()
+	msg := m.openSummaryStreamCmd(ctx, 0, system, user)()
 	if failed, ok := msg.(summaryChunkMsg); ok {
 		return failed.err
 	}

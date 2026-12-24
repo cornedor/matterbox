@@ -31,7 +31,7 @@ export const presets = [
   { id: 'emico-light', group: 'Emico', name: 'Emico Light' },
 ];
 export const accents = ['#5b8def', '#e5484d', '#f76b15', '#e0a100', '#30a46c', '#12a594', '#8e4ec6', '#d6409f'];
-import { changed } from './metrics.js';
+import { changing, changed } from './metrics.js';
 import { T } from './i18n.js';
 const root = document.documentElement;
 const get = (k, d) => { try { return localStorage.getItem('mb:' + k) || d; } catch (e) { return d; } };
@@ -51,7 +51,7 @@ export const theme = {
   get density() { return get('density', 'normal'); },
   set(id) { apply(id); set('theme', id === 'auto' ? null : id); },
   setAccent(c) { paintAccent(c); set('accent', c || null); },
-  setDensity(d) { root.dataset.density = d; set('density', d === 'normal' ? null : d); changed('density'); },
+  setDensity(d) { changing(); root.dataset.density = d; set('density', d === 'normal' ? null : d); changed('density'); },
   // Cycle to the next preset (command palette / key).
   next() { const i = presets.findIndex(p => p.id === theme.current); theme.set(presets[(i + 1) % presets.length].id); return theme.current; },
 };
@@ -65,7 +65,7 @@ document.head.append(motionCss);
 // defineProperties, not assign: assign would freeze the getters' values at load.
 Object.defineProperties(theme, Object.getOwnPropertyDescriptors({
   get fontSize() { return Number(get('fs', '')) || 0; },
-  setFontSize(px) { if (px) root.style.setProperty('--fs', px + 'px'); else root.style.removeProperty('--fs'); set('fs', px ? String(px) : null); changed('fontsize'); },
+  setFontSize(px) { changing(); if (px) root.style.setProperty('--fs', px + 'px'); else root.style.removeProperty('--fs'); set('fs', px ? String(px) : null); changed('fontsize'); },
   // The size in use right now (px), whatever set it: the setting, the density or the phone breakpoint.
   get effectiveFontSize() { return parseFloat(getComputedStyle(root).fontSize) || 14; },
   get motion() { return get('motion', 'auto'); },

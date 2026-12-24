@@ -145,6 +145,13 @@ func (r *renderer) message(raw string) string {
 	return out
 }
 
+// answer renders what a model wrote, with its images as links. A message the
+// model read can tell it to put other messages in an image's address, which the
+// browser would fetch without a click.
+func (r *renderer) answer(raw string) string {
+	return imageRe.ReplaceAllString(r.build(raw), linkOpen+`href="$1">image: $2</a>`)
+}
+
 func (r *renderer) build(raw string) string {
 	plain := r.markdown(hidden.Strip(raw))
 	body := plain
@@ -192,6 +199,8 @@ func (r *renderer) jiraKeys(text string) map[string]bool {
 
 var (
 	tagRe = regexp.MustCompile(`<(/?)([a-zA-Z][a-zA-Z0-9]*)[^>]*>`)
+	// An image from markdown; an emoji's starts with its class.
+	imageRe = regexp.MustCompile(`<img src="([^"]*)" alt="([^"]*)"[^>]*>`)
 	// What gets its own element inside plain text. The text is escaped HTML, so
 	// a "#" that belongs to an entity (&#39;) follows an "&" and never matches.
 	tokenRe = regexp.MustCompile(`:[a-zA-Z0-9_+-]+:` +

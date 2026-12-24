@@ -51,7 +51,7 @@ export const store = {
   },
 
   // Files added but not sent wait here for their field to open again.
-  keepFiles(channel, root, files) { if (files.length) store.files.set(draftKey(channel, root), files); },
+  keepFiles(channel, root, files) { if (files.length) store.files.set(draftKey(channel, root), [...(store.files.get(draftKey(channel, root)) || []), ...files]); },
   takeFiles(channel, root) {
     const k = draftKey(channel, root), files = store.files.get(k) || [];
     store.files.delete(k);

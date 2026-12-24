@@ -35,7 +35,7 @@ function searchBox(value, placeholder, run) {
 export function mountSearch({ q }, host, bar) {
   const k = keys.scope('search', { when: outsideSide }), box = h('div.page', { tabindex: -1 }), cur = cursorList(host), open = r => openPost(r.post).catch(app.ui.errToast);
   let limit = PAGE, isGone = false;
-  const go = v => { if (store.settings.ask && v.endsWith('?')) app.go('/ask?q=' + encodeURIComponent(v)); else app.go('/search?q=' + encodeURIComponent(v)); };
+  const go = v => { if (store.settings.ask && v.endsWith('?')) askQuestion(v); else app.go('/search?q=' + encodeURIComponent(v)); };
   const { el, input } = searchBox(q, 'Search every message', go);
   host.replaceChildren(box);
   bar.replaceChildren(el);
@@ -66,6 +66,11 @@ export function mountSearch({ q }, host, bar) {
   run();
   return { title: q ? 'Search: ' + q : 'Search', focus: () => (q ? box : input).focus(), post: () => cur.row && cur.row.post, dispose() { isGone = true; k.dispose(); } };
 }
+
+// askQuestion opens the page and asks. A question that only stands in the address waits for a press:
+// coming back shouldn't ask again, and a link in a message can hold any question.
+let wanted = '';
+export function askQuestion(q) { wanted = q; app.go('/ask?q=' + encodeURIComponent(q), { isFresh: true }); }
 
 export function mountAsk({ q }, host, bar) {
   const box = h('div.page.ask', { tabindex: -1 }), k = keys.scope('ask', { when: outsideSide }), cur = cursorList(host), open = r => openPost(r.post).catch(app.ui.errToast);
@@ -108,8 +113,7 @@ export function mountAsk({ q }, host, bar) {
   bindList(k, cur, open, 'Ask');
   k.act('compose', () => input.focus(), { group: 'Ask' });
   bindActions(k, () => cur.row && cur.row.post, { skip: ['open_thread'], bar: false, element: () => cur.row && cur.row.el });
-  // Coming back to this address, or reloading it, doesn't put the question to the model again.
-  if (q && (window.history.state || {}).asked) input.value = q;
-  else if (q) { window.history.replaceState({ asked: true }, ''); ask(q); }
+  if (q && q === wanted) ask(q); else input.value = q || '';
+  wanted = '';
   return { title: 'Ask', focus: () => input.focus(), post: () => cur.row && cur.row.post, dispose() { if (stop) stop.abort(); k.dispose(); } };
 }

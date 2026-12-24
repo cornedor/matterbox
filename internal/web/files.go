@@ -109,12 +109,12 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	info, err := s.client.FileInfo(r.Context(), id)
 	if err != nil {
-		writeErr(w, err)
+		s.refuse(w, r, err)
 		return
 	}
 	data, err := s.fileBytes(r, id)
 	if err != nil {
-		writeErr(w, err)
+		s.refuse(w, r, err)
 		return
 	}
 	ct, disposition := "application/octet-stream", "attachment"
@@ -146,10 +146,10 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	b, err := s.files.get("preview:"+id, func() ([]byte, error) { return s.client.DownloadFilePreview(r.Context(), id) })
 	if err != nil {
-		writeErr(w, err)
+		s.refuse(w, r, err)
 		return
 	}
-	serveImage(w, b)
+	s.serveImage(w, r, b)
 }
 
 // serveModel draws an STL file as a picture from the asked angle, in the theme's
@@ -157,12 +157,12 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request) {
 func (s *Server) serveModel(w http.ResponseWriter, r *http.Request) {
 	data, err := s.fileBytes(r, r.PathValue("id"))
 	if err != nil {
-		writeErr(w, err)
+		s.refuse(w, r, err)
 		return
 	}
 	mesh, err := stl.Decode(data)
 	if err != nil {
-		writeErr(w, httpError{http.StatusUnprocessableEntity, err.Error()})
+		s.refuse(w, r, httpError{http.StatusUnprocessableEntity, err.Error()})
 		return
 	}
 	q := r.URL.Query()
@@ -181,10 +181,10 @@ func (s *Server) serveModel(w http.ResponseWriter, r *http.Request) {
 	img := new(stl.Renderer).Render(mesh, cam.Clamp(), stl.Style{Base: base, SSAA: 2}, modelPixels, modelPixels*3/4)
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
-		writeErr(w, err)
+		s.refuse(w, r, err)
 		return
 	}
-	serveImage(w, buf.Bytes())
+	s.serveImage(w, r, buf.Bytes())
 }
 
 // uploadFile takes the raw file as its body (?name=) and returns its view; the
@@ -192,18 +192,17 @@ func (s *Server) serveModel(w http.ResponseWriter, r *http.Request) {
 func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 	name := path.Base(strings.ReplaceAll(r.URL.Query().Get("name"), `\`, "/"))
 	if name == "." || name == "/" {
-		writeErr(w, badRequest("the file needs a name"))
+		s.refuse(w, r, badRequest("the file needs a name"))
 		return
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUpload))
 	if err != nil {
-		writeErr(w, httpError{http.StatusRequestEntityTooLarge, "the file is larger than 100 MB"})
+		s.refuse(w, r, httpError{http.StatusRequestEntityTooLarge, "the file is larger than 100 MB"})
 		return
 	}
 	info, err := s.client.UploadFile(r.Context(), r.PathValue("id"), name, data)
 	if err != nil {
-		s.log.Warn("upload file", "size", len(data), "error", err)
-		writeErr(w, err)
+		s.refuse(w, r, err)
 		return
 	}
 	writeJSON(w, r, toFileView(info))
@@ -222,10 +221,10 @@ func (s *Server) serveEmoji(w http.ResponseWriter, r *http.Request) {
 		return s.client.CustomEmojiImage(r.Context(), found[0].Id)
 	})
 	if err != nil {
-		writeErr(w, err)
+		s.refuse(w, r, err)
 		return
 	}
-	serveImage(w, b)
+	s.serveImage(w, r, b)
 }
 
 type emojiView struct {

@@ -29,7 +29,7 @@ const FORMATS = [
 
 export class Composer {
   constructor({ channel, root = '', placeholder, onPending, onSent, onLeave }) {
-    Object.assign(this, { channel, root, onPending, onSent, onLeave, files: [], editing: null, parent: null, busy: false, matches: [], typedAt: 0, off: [] });
+    Object.assign(this, { channel, root, onPending, onSent, onLeave, files: [], editing: null, parent: null, busy: false, matches: [], typedAt: 0, isGone: false, off: [] });
     this.field = h('textarea.cm-in', { rows: 1, placeholder, 'aria-label': placeholder, spellcheck: !store.settings.grammar, enterkeyhint: 'enter',
       oninput: () => this.changed(), onkeydown: e => this.onKey(e), onpaste: e => this.onPaste(e), onscroll: () => { this.back.scrollTop = this.field.scrollTop; }, onclick: () => this.showMatch() });
     this.back = h('div.cm-back', { 'aria-hidden': 'true' });
@@ -53,6 +53,7 @@ export class Composer {
     this.paintFiles();
   }
   dispose() {
+    this.isGone = true;
     this.popup.close();
     if (this.editing) this.cancel();
     this.putDraft();
@@ -298,8 +299,12 @@ export class Composer {
   }
   // putBack returns an unsent message to the field, above what was typed since.
   putBack({ text, files, parent }) {
-    const before = this.editing ? this.kept : this.text, all = [text, before].filter(Boolean).join('\n');
-    this.files = [...files, ...this.files];
+    if (this.isGone) {
+      const open = [app.composer, app.panel.kind === 'thread' && app.panel.view.composer].find(c => c && c.channel === this.channel && c.root === this.root);
+      if (open) { open.putBack({ text, files: files.map(f => Object.assign(f, { field: open })), parent }); return; }
+    }
+    const before = this.isGone ? store.draft(this.channel, this.root) : this.editing ? this.kept : this.text, all = [text, before].filter(Boolean).join('\n');
+    if (this.isGone) store.keepFiles(this.channel, this.root, files); else this.files = [...files, ...this.files];
     this.paintFiles();
     if (this.editing) { this.kept = all; return; }
     this.setText(all);

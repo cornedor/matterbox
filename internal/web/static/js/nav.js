@@ -165,6 +165,31 @@ function row(id) {
     c.mentions ? h('span.nav-badge.hot', String(c.mentions)) : c.unread ? h('span.nav-badge', c.unread > 99 ? '99+' : String(c.unread)) : null);
 }
 
+// paintRow answers the row already on screen, changed where needed: a picture that is made again, or
+// only taken out and put back, flashes.
+const painted = new Map(); // id → { el, html, picture }, as they were before the picture loaded
+function paintRow(id) {
+  const el = row(id), avatar = el.querySelector('.avatar'), old = painted.get(id);
+  const now = { el, html: el.outerHTML, picture: avatar && avatar.outerHTML };
+  const kept = old && old.el.querySelector('.avatar');
+  const isLost = kept && avatar.querySelector('img') && !kept.querySelector('img'); // it failed to load: try again
+  if (old && old.html === now.html && !isLost) return old.el;
+  if (kept && old.picture === now.picture && !isLost) {
+    now.el = old.el;
+    now.el.className = el.className;
+    now.el.title = el.title;
+    replaceBeside(kept, avatar);
+    replaceBeside(kept.parentNode, avatar.parentNode);
+  }
+  painted.set(id, now);
+  return now.el;
+}
+// replaceBeside gives el, a first child, the siblings of another.
+function replaceBeside(el, other) {
+  while (el.nextSibling) el.nextSibling.remove();
+  while (other.nextSibling) el.parentNode.append(other.nextSibling);
+}
+
 function paintSide() {
   const t = current(), side = $('#side');
   if (!t || !list) return;
@@ -174,8 +199,9 @@ function paintSide() {
     h('span.side-title', t.name), h('span.spacer'),
     h('button.btn.ghost.sq' + (only ? '.on' : ''), { title: only ? 'Show all channels' : 'Only show unread channels', 'aria-pressed': String(only), onclick: toggleUnread }, icon('circle-dot')),
     h('button.btn.ghost.sq', { title: t.kind === 'dm' ? 'New message' : 'Add a channel', onclick: e => addMenu(e, t) }, icon(t.kind === 'dm' ? 'message-square-plus' : 'plus')));
-  list.replaceChildren(...ids.map(row));
-  if (!ids.length) list.append(h('div.side-empty', filter ? 'No channel matches' : only ? 'Nothing unread' : 'No channels yet'));
+  const rows = ids.length ? ids.map(paintRow) : [h('div.side-empty', filter ? 'No channel matches' : only ? 'Nothing unread' : 'No channels yet')];
+  for (const el of [...list.children]) if (!rows.includes(el)) el.remove(); // first, or the rows after it all move
+  rows.forEach((el, i) => { if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
   list.scrollTop = top;
 }
 function addMenu(e, t) {

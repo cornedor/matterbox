@@ -57,20 +57,21 @@ function home() {
   return first ? channelURL(first) : '/feed';
 }
 
-app.go = (url, { replace = false } = {}) => {
+// go opens an address; isFresh starts its view again when it is already open.
+app.go = (url, { replace = false, isFresh = false } = {}) => {
   const next = new URL(url, location.origin);
   if (next.pathname + next.search !== location.pathname + location.search) window.history[replace ? 'replaceState' : 'pushState']({}, '', next);
-  route();
+  route(isFresh);
 };
 
-async function route() {
+async function route(isFresh = false) {
   const r = parse(location.href);
   if (!r.name) { app.go(home(), { replace: true }); return; }
   if (r.name === 'permalink') {
     try { await openPostID(r.params.id); } catch (e) { ui.errToast(e); app.go(home(), { replace: true }); }
     return;
   }
-  const isSame = view && app.route.key === r.key;
+  const isSame = !isFresh && view && app.route.key === r.key;
   app.route = r;
   if (isSame) { within(r); return; }
   if (view && view.dispose) view.dispose();
@@ -283,7 +284,7 @@ async function start() {
     app.focusMain();
   });
   bus.on('sidebar', () => { if (app.route.name === 'channel' && !store.channel(app.channel)) app.go('/feed'); });
-  window.addEventListener('popstate', route);
+  window.addEventListener('popstate', () => route());
   window.addEventListener('pagehide', prefs.flush);
   document.addEventListener('focusin', () => document.body.classList.toggle('panel-focus', panel.hasFocus()));
   listen();

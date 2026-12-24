@@ -112,7 +112,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.send(map[string]any{
-			"answer": s.render.message(u.Answer), "text": u.Answer, "tentative": u.Tentative, "hits": s.locatedHits(ctx, u.Hits), "follow": s.asked.put(u.History),
+			"answer": s.render.answer(u.Answer), "text": u.Answer, "tentative": u.Tentative, "hits": s.locatedHits(ctx, u.Hits), "follow": s.asked.put(u.History),
 		})
 	}
 }
@@ -201,7 +201,7 @@ func (s *Server) summarize(w http.ResponseWriter, r *http.Request) {
 			out.send(map[string]string{"thinking": thinking})
 		}
 		if content != "" {
-			out.send(map[string]string{"html": s.render.build(ui.SummaryAnswer(answer.String()))})
+			out.send(map[string]string{"html": s.render.answer(ui.SummaryAnswer(answer.String()))})
 		}
 	})
 	if err != nil {
@@ -210,7 +210,7 @@ func (s *Server) summarize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text := ui.SummaryAnswer(answer.String())
-	out.send(map[string]any{"done": true, "count": count, "html": s.render.message(text), "text": text})
+	out.send(map[string]any{"done": true, "count": count, "html": s.render.answer(text), "text": text})
 }
 
 func (s *Server) transcript(ctx context.Context, channelID string, window time.Duration, withMuted bool) (text string, count int, err error) {

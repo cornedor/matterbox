@@ -2,6 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -85,6 +88,46 @@ func TestRawQueryRejectsWrites(t *testing.T) {
 	}
 	if n, _ := sqlInt(res.Rows[0][0]); n != 1 {
 		t.Fatalf("post count = %d after rejected writes, want 1", n)
+	}
+}
+
+func TestRawQueryLeavesOtherFilesAlone(t *testing.T) {
+	s, dir := tempStore(t), t.TempDir()
+	if err := s.UpsertMany([]*model.Post{mkPost("p1aaaaaaaaaaaaaaaaaaaaaaaa", "c1", "keep me", 100)}); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "other.db")
+	db, err := sql.Open("sqlite", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE kept(a); INSERT INTO kept VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"SELECT 1; ATTACH '" + filepath.Join(dir, "new.db") + "' AS n; CREATE TABLE n.t(a)",
+		"SELECT 1; PRAGMA query_only=0; ATTACH 'file:" + other + "?mode=rw' AS o; DELETE FROM o.kept",
+		"/**/VACUUM INTO '" + filepath.Join(dir, "copy.db") + "'",
+		"SELECT 1; PRAGMA query_only=0; ATTACH '" + s.path + "' AS own; DELETE FROM own.posts",
+	} {
+		if _, err := s.RawQuery(t.Context(), q, 10); err == nil {
+			t.Errorf("%s: no error", q)
+		}
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM kept").Scan(&n); err != nil || n != 1 {
+		t.Errorf("the other database has %d rows (%v), want 1", n, err)
+	}
+	if p, err := s.Post("p1aaaaaaaaaaaaaaaaaaaaaaaa"); err != nil || p == nil {
+		t.Errorf("the cached message is gone (%v)", err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 {
+		t.Errorf("files after the queries: %v, want only other.db", files)
 	}
 }
 

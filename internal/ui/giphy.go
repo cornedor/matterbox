@@ -68,11 +68,14 @@ func giphyURLID(raw string) (id, slug string, ok bool) {
 	case "gifs", "stickers", "clips":
 		// /gifs/<slug>-<id> (or just /gifs/<id>). The id is the last
 		// "-"-delimited token of the first segment after the kind.
-		id, slug = giphySplitSlug(segs[1])
+		if len(segs) > 1 {
+			id, slug = giphySplitSlug(segs[1])
+		}
 	case "media":
 		// /media/<id>/giphy.gif  or  /media/v1.<cacheid>/<id>/<file>. The id is
 		// the path segment just before the rendition filename.
 		switch len(segs) {
+		case 1: // the section itself
 		case 2:
 			id = segs[1]
 		default:

@@ -5,6 +5,7 @@
 //   font.ligatures                 'on' (default) | 'off'   (font-variant-ligatures in code)
 //   font.lh                        line height multiplier, '' = 1.45
 import { T } from './i18n.js';
+import { changing } from './metrics.js';
 export const SYS_UI = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 export const SYS_MONO = 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace';
 const p = (id, name, note = '') => ({ id, name, note, stack: '"' + name + '", ' });
@@ -48,6 +49,7 @@ export const lineHeight = () => Number(get('font.lh')) || 0;
 export const presetStack = (role, pr) => (pr.stack ? pr.stack + ROLES[role].sys : ROLES[role].sys);
 
 export function apply() {
+  changing();
   const s = root.style, ui = uiStack(), mono = monoStack(), lig = ligatures(), lh = lineHeight();
   s.setProperty('--font-ui', ui); s.setProperty('--font-mono', mono);
   s.setProperty('--lig', lig ? 'normal' : 'none');

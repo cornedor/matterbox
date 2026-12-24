@@ -200,7 +200,7 @@ func (m *Model) startSummaryStream(system, user string) tea.Cmd {
 	m.beginSummarySpinner()
 	m.sizeSummaryView()
 	m.renderSummaryViewBody()
-	return tea.Batch(m.summary.spinner.Tick, m.openSummaryStreamCmd(m.summary.seq, system, user))
+	return tea.Batch(m.summary.spinner.Tick, m.openSummaryStreamCmd(context.Background(), m.summary.seq, system, user))
 }
 
 // beginSummarySpinner installs a fresh dot spinner, styled like the upload
@@ -549,12 +549,12 @@ func chatCompletionsURL(endpoint string) string {
 // openSummaryStreamCmd POSTs the streaming request and, on success, spawns
 // the SSE-reading goroutine. It returns a summaryStreamOpenedMsg (with the
 // chunk channel + cancel handle) or a terminal summaryChunkMsg on failure.
-func (m Model) openSummaryStreamCmd(seq int, system, user string) tea.Cmd {
+func (m Model) openSummaryStreamCmd(parent context.Context, seq int, system, user string) tea.Cmd {
 	endpoint := m.summaryEndpoint
 	apiKey := m.summaryAPIKey
 	mdl := m.summaryModel
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), summaryHTTPTimeout)
+		ctx, cancel := context.WithTimeout(parent, summaryHTTPTimeout)
 		reqBody := chatRequest{
 			Model: mdl,
 			Messages: []chatMessage{

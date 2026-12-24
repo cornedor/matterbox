@@ -34,9 +34,11 @@ arrows, the team jump keys, or just click it. Then:
 
 ### It is strictly read-only
 
-The tab runs every query on a separate SQLite handle opened with
-`PRAGMA query_only`, so **nothing you type can modify the cache** — writes fail
-with *"attempt to write a readonly database"* rather than touching your data. As
+The tab runs every query on a separate SQLite handle opened read-only (`mode=ro`),
+so **nothing you type can modify the cache** — writes fail with *"attempt to write a
+readonly database"* rather than touching your data. That handle can't open other
+databases either: `ATTACH` and `VACUUM INTO` fail with *"too many attached
+databases"*. As
 a friendly shortcut, queries that *start* with a write verb (`INSERT`, `UPDATE`,
 `DELETE`, `DROP`, `CREATE`, `ALTER`, `REPLACE`, `TRUNCATE`, `VACUUM`, …) are
 rejected up front with an explanation. You get `SELECT`, `EXPLAIN`, `PRAGMA`,

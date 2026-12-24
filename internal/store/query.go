@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // QueryResult is the outcome of a RawQuery: the selected column names and up
@@ -22,7 +25,7 @@ type QueryResult struct {
 // file with mode=ro and PRAGMA query_only(true), so SQLite rejects any
 // statement that would modify the database ("attempt to write a readonly
 // database"). A query can switch the pragma off again, so mode=ro is what
-// holds; it covers a database the query attaches too. This keeps the SQL tab from ever corrupting the message cache,
+// holds. This keeps the SQL tab from ever corrupting the message cache,
 // regardless of what the user types, without parsing their SQL.
 func (s *Store) readonlyDB() (*sql.DB, error) {
 	s.roMu.Lock()
@@ -75,7 +78,17 @@ func (s *Store) RawQuery(ctx context.Context, query string, maxRows int) (*Query
 	if err != nil {
 		return nil, err
 	}
-	rs, err := db.QueryContext(ctx, query)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	// mode=ro doesn't reach other files: ATTACH opens or creates one for
+	// writing, and VACUUM INTO, which attaches its target, writes a copy.
+	if _, err := sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_ATTACHED, 0); err != nil {
+		return nil, fmt.Errorf("forbid other databases: %w", err)
+	}
+	rs, err := conn.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
