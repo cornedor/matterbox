@@ -8,7 +8,7 @@ import { store } from './store.js';
 import { app } from './ctx.js';
 import { content, copyText } from './content.js';
 import { snippet } from './message.js';
-import { FILE_ICONS, openFile } from './preview.js';
+import { FILE_ICONS, isVector, openFile } from './preview.js';
 import { channelLabel, channelIcon, channelTitle, customStatus, directMessage, emoji, openPost, personAvatar, personName, statusDot, statusName } from './channels.js';
 import { channelMenu } from './nav.js';
 import { ctxMenu } from './lib/ctxmenu.js';
@@ -25,7 +25,7 @@ const body = () => h('div.pn-body', { tabindex: -1 }, loading());
 const MEMBERS_SHOWN = 60;
 function info({ channel }) {
   const el = body(), c = store.channel(channel);
-  const tile = f => (f.kind === 'image' ? h('button.media', { type: 'button', title: f.name, onclick: () => openFile(f, media, { channel }) }, h('img', { src: '/api/files/' + f.id + (f.preview ? '/preview' : ''), alt: f.name, loading: 'lazy' }))
+  const tile = f => (f.kind === 'image' ? h('button.media', { type: 'button', title: f.name, onclick: () => openFile(f, media, { channel }) }, h('img', { src: '/api/files/' + f.id + (f.preview ? '/preview' : isVector(f) ? '?image=1' : ''), alt: f.name, loading: 'lazy', onerror: e => e.target.replaceWith(icon('image')) }))
     : h('button.media.doc', { type: 'button', title: f.name + ' · ' + bytes(f.size), onclick: () => openFile(f, media, { channel }) }, icon(FILE_ICONS[f.kind] || 'file'), h('span', f.name)));
   let media = [];
   const load = () => fill(el, () => api.get('/channels/' + encodeURIComponent(channel) + '/info'), d => {

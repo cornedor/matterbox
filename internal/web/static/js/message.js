@@ -10,7 +10,7 @@ import { app } from './ctx.js';
 import { expectDialog } from './dialogs.js';
 import { content } from './content.js';
 import { channelTitle, personAvatar, liveDot, statusDot, customStatus, emoji, permalink } from './channels.js';
-import { openFile, fileMenu, speed, FILE_ICONS } from './preview.js';
+import { openFile, fileMenu, isVector, speed, FILE_ICONS } from './preview.js';
 import { linkCard } from './links.js';
 import { refChip } from './refchip.js';
 import { react } from './actions.js';
@@ -129,7 +129,11 @@ function fileTile(f, all, channel) {
     const [maxW, maxH] = THUMBS[look.get('thumbs')];
     const scale = Math.min(1, maxW / (f.width || maxW), maxH / (f.height || maxH));
     const size = f.width ? { width: Math.round(f.width * scale) + 'px', aspectRatio: f.width + '/' + f.height } : {};
-    return h('a.file-img', { href: url, onclick: open, oncontextmenu, title: f.name, tabindex: -1 }, h('img', { src: f.preview && !/gif/.test(f.mime) ? url + '/preview' : url, alt: f.name, loading: 'lazy', style: size }));
+    const isSmall = f.preview && !/gif/.test(f.mime), drawn = !f.src && isVector(f), src = isSmall ? url + '/preview' : drawn ? url + '?image=1' : url;
+    // Not every browser has every format: then it is a file like any other.
+    const onerror = isSmall || f.src ? null : () => el.replaceWith(h('div.file-cards', fileCard(f, url, open, oncontextmenu)));
+    const el = h('a.file-img' + (drawn ? '.vector' : ''), { href: src, onclick: open, oncontextmenu, title: f.name, tabindex: -1 }, h('img', { src, alt: f.name, loading: 'lazy', style: size, onerror }));
+    return el;
   }
   if (f.kind === 'video') {
     // WebKit shows black until it is sent to a moment.
@@ -139,6 +143,9 @@ function fileTile(f, all, channel) {
     return h('figure.file-media', { oncontextmenu }, h('div.file-video', el, h('button.btn.sq.file-large', { type: 'button', tabindex: -1, title: 'Open large', 'aria-label': 'Open large', onclick: large }, icon('maximize-2'))), h('figcaption', f.name));
   }
   if (f.kind === 'audio') return h('figure.file-media', h('audio', { src: url, controls: true, preload: 'metadata' }), h('figcaption', f.name));
+  return fileCard(f, url, open, oncontextmenu);
+}
+function fileCard(f, url, open, oncontextmenu) {
   const model = f.kind === 'model';
   return h('div.file-card' + (model ? '.model' : ''), { oncontextmenu },
     model && h('a', { href: url, onclick: open, tabindex: -1 }, h('img', { src: url + '/model', alt: '', loading: 'lazy' })),

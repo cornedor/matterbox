@@ -769,7 +769,7 @@ func TestFilesAreServedSafely(t *testing.T) {
 		}
 		return f
 	}
-	for name, want := range map[string]string{"page.html": "text/plain; charset=utf-8", "logo.svg": "text/plain; charset=utf-8", "tool.exe": "application/octet-stream"} {
+	for name, want := range map[string]string{"page.html": "text/plain; charset=utf-8", "logo.svg": "image/svg+xml", "photo.jxl": "image/jxl", "tool.exe": "application/octet-stream"} {
 		f := upload(name, "<script>alert(1)</script>")
 		resp, err := http.Get(c.base + "/api/files/" + f.ID)
 		if err != nil {
@@ -781,6 +781,13 @@ func TestFilesAreServedSafely(t *testing.T) {
 		}
 		if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {
 			t.Errorf("%s has no sandbox", name)
+		}
+	}
+	// A drawing that would freeze the page isn't shown; it can be read and saved.
+	heavy := upload("heavy.svg", "<svg>"+strings.Repeat("<rect/>", maxSVGCost+1)+"</svg>")
+	for query, want := range map[string]int{"?image=1": http.StatusUnprocessableEntity, "?source=1": http.StatusOK, "?download=1": http.StatusOK} {
+		if code, _ := c.request("GET", "/files/"+heavy.ID+query, nil); code != want {
+			t.Errorf("a heavy drawing%s answered %d, want %d", query, code, want)
 		}
 	}
 	posts := c.posts(id)
@@ -1022,12 +1029,12 @@ func TestFilled(t *testing.T) {
 func TestHighlightSpans(t *testing.T) {
 	c := newClient(t)
 	got := call[[]span](c, "POST", "/highlight", map[string]string{"lang": "go", "code": `x := "🚀" // y`})
-	want := []span{{0.0, 1.0, "nx"}, {2.0, 4.0, "o"}, {5.0, 9.0, "s"}, {10.0, 14.0, "c1"}}
-	got = slices.DeleteFunc(got, func(s span) bool { return s[2] == "w" })
+	want := []span{{0.0, 1.0, "hl-nx"}, {2.0, 4.0, "hl-o"}, {5.0, 9.0, "hl-s"}, {10.0, 14.0, "hl-c1"}}
+	got = slices.DeleteFunc(got, func(s span) bool { return s[2] == "hl-w" })
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("spans = %v, want %v", got, want)
 	}
-	if got := call[[]span](c, "POST", "/highlight", map[string]string{"lang": "go", "code": "a\r\n// b"}); !slices.Contains(got, span{3.0, 7.0, "c1"}) {
+	if got := call[[]span](c, "POST", "/highlight", map[string]string{"lang": "go", "code": "a\r\n// b"}); !slices.Contains(got, span{3.0, 7.0, "hl-c1"}) {
 		t.Errorf("a line break of two characters: %v", got)
 	}
 	if got := call[[]span](c, "POST", "/highlight", map[string]string{"lang": "go", "code": strings.Repeat("a ", maxHighlight)}); len(got) != 0 {
