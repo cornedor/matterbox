@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // QueryResult is the outcome of a RawQuery: the selected column names and up
@@ -19,10 +22,10 @@ type QueryResult struct {
 }
 
 // readonlyDB lazily opens (and caches) a second handle to the same database
-// file with PRAGMA query_only(true). That handle is opened read-write at the
-// OS level — so it reads the WAL/SHM normally — but SQLite rejects any
+// file with mode=ro and PRAGMA query_only(true), so SQLite rejects any
 // statement that would modify the database ("attempt to write a readonly
-// database"). This keeps the SQL tab from ever corrupting the message cache,
+// database"). A query can switch the pragma off again, so mode=ro is what
+// holds. This keeps the SQL tab from ever corrupting the message cache,
 // regardless of what the user types, without parsing their SQL.
 func (s *Store) readonlyDB() (*sql.DB, error) {
 	s.roMu.Lock()
@@ -33,7 +36,7 @@ func (s *Store) readonlyDB() (*sql.DB, error) {
 	if s.path == "" {
 		return nil, errors.New("store has no path")
 	}
-	dsn := "file:" + s.path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=query_only(true)"
+	dsn := "file:" + s.path + "?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(true)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open read-only: %w", err)
@@ -45,7 +48,7 @@ func (s *Store) readonlyDB() (*sql.DB, error) {
 }
 
 // writeVerbs are the leading keywords we reject up front with a friendly
-// message. The query_only handle is the real safety net (it also stops
+// message. The read-only handle is the real safety net (it also stops
 // WITH … DELETE and the like); this is purely so the common "DELETE FROM …"
 // mistake gets a clear explanation instead of a raw SQLite error.
 var writeVerbs = map[string]bool{
@@ -55,7 +58,7 @@ var writeVerbs = map[string]bool{
 }
 
 // RawQuery runs an arbitrary read-only query against the message cache and
-// returns its columns and up to maxRows rows. It executes on a query_only
+// returns its columns and up to maxRows rows. It executes on a read-only
 // handle, so writes and DDL fail rather than touching the database. The query
 // runs under ctx, so a caller-imposed timeout (or app shutdown) interrupts a
 // runaway scan. Intended for the SQL tab — a power-user feature.
@@ -75,7 +78,17 @@ func (s *Store) RawQuery(ctx context.Context, query string, maxRows int) (*Query
 	if err != nil {
 		return nil, err
 	}
-	rs, err := db.QueryContext(ctx, query)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	// mode=ro doesn't reach other files: ATTACH opens or creates one for
+	// writing, and VACUUM INTO, which attaches its target, writes a copy.
+	if _, err := sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_ATTACHED, 0); err != nil {
+		return nil, fmt.Errorf("forbid other databases: %w", err)
+	}
+	rs, err := conn.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}

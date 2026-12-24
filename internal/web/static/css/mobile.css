@@ -1,0 +1,39 @@
+/* Phones, the installed app, accessibility media. Tokens only. */
+@media (max-width: 700px) {
+  :root { --fs: 15px; }
+  #top { gap: var(--pad); }
+  .brand { display: none; }
+  #nav a { padding: 0 .571rem; } #nav a.sys .tab-name { display: none; }
+  .pal-btn { width: 2.429rem; justify-content: center; padding: 0; border-color: transparent; background: none; } .pal-btn kbd { display: none; }
+  /* the channels are a page of their own, over the conversation */
+  #side { position: fixed; inset: calc(var(--top-h) + env(safe-area-inset-top)) 0 0 0; width: auto; max-width: none; z-index: 15; border: 0; padding-bottom: env(safe-area-inset-bottom); }
+  #splitter, .pn-grip { display: none; }
+  .side-row { min-height: 3.143rem; font-size: 1.071rem; }
+  #panel { width: 100vw; padding-bottom: env(safe-area-inset-bottom); }
+  .chan-about { display: none; } .chan-name { max-width: 100%; flex: 0 1 auto; min-width: 0; }
+  .cm-formats { overflow-x: auto; scrollbar-width: none; } .cm-formats .btn { flex: none; }
+  #viewbar { overflow-x: auto; scrollbar-width: none; } #viewbar > .vb-title { flex: none; }
+  body.panel-focus #panel { border-left: 0; box-shadow: none; }
+  .diff { flex-direction: column; } .df-tree { width: auto; max-height: 30vh; border-right: 0; border-bottom: 1px solid var(--border); }
+  /* pickers and dialogs become bottom sheets */
+  .overlay { align-items: flex-end; padding-top: 0; }
+  .modal, .modal.wide, .modal.pick-modal, .modal.palette-modal { width: 100vw; max-width: none; max-height: 85vh; max-height: 85dvh; border-radius: 14px 14px 0 0; border-bottom: 0; padding-bottom: calc(var(--pad) * 1.5 + env(safe-area-inset-bottom)); animation: sheet .18s ease-out; }
+  .modal.pick-modal, .modal.palette-modal { padding-bottom: env(safe-area-inset-bottom); }
+  .modal::before { content: ""; flex: none; display: block; width: 2.571rem; height: .286rem; border-radius: 2px; background: var(--bg-4); margin: -.286rem auto .571rem; } .modal.pick-modal::before, .modal.palette-modal::before { margin: .571rem auto 0; }
+  .pick-list { max-height: 45vh; max-height: 45dvh; } .help { columns: 1; } .pal-foot { display: none; }
+  .pick-input, .pal-input, .input, .cm-in, .cm-back { font-size: 16px; } /* no zoom-in on focus */
+  #toasts { bottom: calc(.857rem + env(safe-area-inset-bottom)); }
+}
+@keyframes sheet { from { transform: translateY(100%); } }
+@media (pointer: coarse) {
+  .btn { min-height: 2.571rem; } .btn.sq { min-width: 2.571rem; } .pick-row, .pal-row, .ctx-item { min-height: 3.143rem; }
+  kbd { display: none; }
+}
+
+/* the system asks for more contrast, no motion, forced colours */
+@media (prefers-contrast: more) { :root { --border: var(--fg-3); --fg-3: var(--fg-2); } :focus-visible { outline-width: 3px; } }
+@media (forced-colors: active) {
+  :focus-visible { outline: 2px solid Highlight; } #nav a.on { border-bottom: 2px solid Highlight; }
+  .msg.sel, .pick-row.sel, .pal-row.sel, .side-row.on, .st-row.sel { outline: 2px solid Highlight; outline-offset: -2px; }
+  .btn.primary, .pill, .chip { border: 1px solid CanvasText; } .modal { border: 2px solid CanvasText; }
+}

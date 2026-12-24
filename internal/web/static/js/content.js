@@ -1,0 +1,66 @@
+// Message HTML as the server renders it, wherever it shows: a post, a preview, a ticket, an answer of the model. What can
+// be clicked in it (mentions, channel links, tickets, effects, code) is handled here once, for the whole page.
+import { h } from './lib/dom.js';
+import { icon } from './lib/icons.js';
+import { app } from './ctx.js';
+import { store } from './store.js';
+import { openNamed, openPostID } from './channels.js';
+
+// content is the HTML in a .md box; every code block gets its language and a copy button.
+export function content(html, tag = 'div.md') {
+  const el = h(tag);
+  el.innerHTML = html || '';
+  for (const block of el.querySelectorAll('.code')) {
+    block.prepend(h('span.code-bar', h('span.code-lang', block.dataset.lang || ''), h('button.code-copy', { type: 'button', title: 'Copy code', 'aria-label': 'Copy code' }, icon('copy'))));
+  }
+  for (const fx of el.querySelectorAll('.fx-scroll')) {
+    const run = h('span.fx-run', { dataset: { text: fx.textContent } });
+    run.append(...fx.childNodes);
+    fx.append(run);
+  }
+  for (const fx of el.querySelectorAll('.fx-spoiler, .fx-copy')) Object.assign(fx, { tabIndex: 0, role: 'button', title: fx.classList.contains('fx-copy') ? 'Click to copy' : 'Click to reveal' });
+  return el;
+}
+
+export async function copyText(text, what = 'Copied') {
+  try {
+    await navigator.clipboard.writeText(text);
+    app.ui.toast(what, { kind: 'ok' });
+  } catch (e) {
+    app.ui.toast('The browser did not allow copying', { kind: 'err' });
+  }
+}
+
+const permalinkID = href => {
+  const own = [store.serverURL, location.origin].filter(Boolean).map(u => new URL(u).host);
+  const u = new URL(href, location.origin), m = /\/pl\/([a-z0-9]{26})$/.exec(u.pathname);
+  return m && own.includes(u.host) ? m[1] : '';
+};
+
+const CLICKS = [
+  ['.code-copy', el => copyText(el.closest('.code').querySelector('code').textContent, 'Code copied')],
+  ['.fx-spoiler:not(.open)', el => el.classList.add('open')],
+  ['.fx-copy', el => copyText(el.textContent, 'Copied “' + el.textContent + '”')],
+  ['a.mention', el => app.panel.open('profile', { user: el.dataset.user }, { stack: app.panel.hasFocus() })],
+  ['a.chanlink', el => openNamed(el.dataset.channel, teamSlug())],
+  ['a.hashtag', el => app.go('/search?q=' + encodeURIComponent('#' + el.dataset.tag))],
+  ['a.ref[data-jira]', el => app.panel.open('jira', { key: el.dataset.jira }, { stack: app.panel.hasFocus() })],
+];
+function teamSlug() {
+  const c = store.channel(app.channel), t = store.tabs.find(x => c && x.id === c.team_id) || store.tabs.find(x => x.kind === 'team');
+  return t ? t.slug : '';
+}
+
+export function initContent() {
+  document.addEventListener('click', async e => {
+    if (!e.target.closest) return;
+    const hit = CLICKS.map(([sel, fn]) => [e.target.closest(sel), fn]).find(([el]) => el);
+    try {
+      if (hit) { e.preventDefault(); await hit[1](hit[0]); return; }
+      const a = e.target.closest('a[href]'), id = a && !e.ctrlKey && !e.metaKey && permalinkID(a.href);
+      if (id) { e.preventDefault(); await openPostID(id); }
+    } catch (err) { app.ui.errToast(err); }
+  });
+  // An <a> without href gets no key of its own.
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches && e.target.matches('.fx-spoiler, .fx-copy')) e.target.click(); });
+}

@@ -58,6 +58,8 @@ func TestGiphyURLID(t *testing.T) {
 		{name: "no scheme", raw: "giphy.com/gifs/foo-foQn7E3SfhnxXuB0LY", wantOK: false},
 		{name: "empty", raw: "", wantOK: false},
 		{name: "homepage", raw: "https://giphy.com/", wantOK: false},
+		{name: "gifs section", raw: "https://giphy.com/gifs", wantOK: false},
+		{name: "media section", raw: "https://media.giphy.com/media/", wantOK: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

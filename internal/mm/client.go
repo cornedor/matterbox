@@ -1074,3 +1074,38 @@ func (c *Client) SearchUsers(ctx context.Context, query string, limit int) ([]*m
 	}
 	return r.Users, nil
 }
+
+// ProfileImage returns a user's avatar image.
+func (c *Client) ProfileImage(ctx context.Context, userID string) ([]byte, error) {
+	b, _, err := c.c.GetProfileImage(ctx, userID, "")
+	if err != nil {
+		return nil, fmt.Errorf("get profile image: %w", err)
+	}
+	return b, nil
+}
+
+// FileInfo returns one attachment's metadata.
+func (c *Client) FileInfo(ctx context.Context, fileID string) (*model.FileInfo, error) {
+	info, _, err := c.c.GetFileInfo(ctx, fileID)
+	if err != nil {
+		return nil, fmt.Errorf("get file info: %w", err)
+	}
+	return info, nil
+}
+
+// JoinChannel adds the user to a public channel and returns the channel.
+func (c *Client) JoinChannel(ctx context.Context, channelID, userID string) (*model.Channel, error) {
+	if err := c.AddChannelMember(ctx, channelID, userID); err != nil {
+		return nil, err
+	}
+	return c.Channel(ctx, channelID)
+}
+
+// DoPostSelect picks an option of a select action on a post. cookie is the
+// action's own (ephemeral posts carry one), usually empty.
+func (c *Client) DoPostSelect(ctx context.Context, postID, actionID, selected, cookie string) error {
+	if _, err := c.c.DoPostActionWithCookie(ctx, postID, actionID, selected, cookie); err != nil {
+		return fmt.Errorf("post action: %w", err)
+	}
+	return nil
+}
