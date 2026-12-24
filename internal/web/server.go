@@ -36,10 +36,6 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 
 	"matterbox/internal/config"
-	"matterbox/internal/embed"
-	"matterbox/internal/forge"
-	"matterbox/internal/jira"
-	"matterbox/internal/languagetool"
 	"matterbox/internal/mm"
 	"matterbox/internal/store"
 	"matterbox/internal/ui"
@@ -78,18 +74,23 @@ type Options struct {
 	// request is served.
 	Token string
 
-	Jira    *jira.Client
-	Forges  []forge.Provider
-	Embed   *embed.Client
-	Grammar *languagetool.Client
-	Log     *slog.Logger
+	Services
+	// Connect makes the services of a config that changed; nil keeps the ones
+	// above.
+	Connect func(*config.Config) Services
+	// TelegramBase is where the Telegram Bot API is; empty is the real one.
+	TelegramBase string
+	// Remote says that other machines can reach the page. It then can't set up
+	// what runs programs on this one.
+	Remote bool
+	Log    *slog.Logger
 }
 
 // Server is the HTTP handler: the API under /api, the frontend elsewhere.
 type Server struct {
 	opt    Options
 	client *mm.Client
-	cfg    *config.Config
+	live   atomic.Pointer[setup]
 	store  *store.Store
 	hub    *hub
 	render *renderer
@@ -99,6 +100,7 @@ type Server struct {
 	// indexing is true while a channel's history is being pulled in.
 	indexing atomic.Bool
 	typingMu sync.Mutex
+	adoptMu  sync.Mutex
 	launch   launchCode
 	asked    conversations
 }
@@ -109,7 +111,8 @@ func New(ctx context.Context, opt Options) (*Server, error) {
 	if opt.Log == nil {
 		opt.Log = slog.New(slog.DiscardHandler)
 	}
-	s := &Server{opt: opt, client: opt.Client, cfg: opt.Config, store: opt.Store, log: opt.Log, mux: http.NewServeMux(), files: newFileCache()}
+	s := &Server{opt: opt, client: opt.Client, store: opt.Store, log: opt.Log, mux: http.NewServeMux(), files: newFileCache()}
+	s.live.Store(newSetup(opt.Config, opt.Services, opt.Keys))
 	s.hub = newHub(s)
 	s.render = newRenderer(s)
 	if err := s.hub.load(ctx); err != nil {
@@ -130,6 +133,9 @@ func (s *Server) routes() {
 	s.searchRoutes()
 	s.assistantRoutes()
 	s.referenceRoutes()
+	s.configRoutes()
+	s.connectionRoutes()
+	s.ruleRoutes()
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeErr(w, notFound("no such endpoint")) })
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {

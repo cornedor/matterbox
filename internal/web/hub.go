@@ -83,7 +83,7 @@ func newHub(s *Server) *hub {
 		s: s, out: newBroadcaster(), channels: map[string]*model.Channel{}, members: map[string]*model.ChannelMember{},
 		unread: map[string]int{}, mentions: map[string]int{}, people: map[string]person{}, saved: map[string]bool{},
 		reload:   make(chan struct{}, 1),
-		combined: newCombined(s.cfg.CombinedChannels), localTeams: newLocalTeams(s.cfg.LocalTeams),
+		combined: newCombined(s.now().cfg.CombinedChannels), localTeams: newLocalTeams(s.now().cfg.LocalTeams),
 		groupNames: ui.GroupNames(),
 	}
 }

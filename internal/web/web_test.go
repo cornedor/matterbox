@@ -64,10 +64,21 @@ func newClient(t *testing.T) *client {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
+	if err := config.Save(cfg); err != nil { // the settings change the file
+		t.Fatal(err)
+	}
+	connect := func(cfg *config.Config) Services {
+		sv := Services{
+			Forges: []forge.Provider{up.Forge},
+			Jira:   jira.New(jira.Config{BaseURL: cfg.Jira.BaseURL, Email: cfg.Jira.Email, APIToken: cfg.Jira.APIToken, Projects: cfg.Jira.Projects}),
+		}
+		if cfg.LanguageToolEnabled() {
+			sv.Grammar = languagetool.New(cfg.LanguageTool.ServerURL, "auto", false, 5*time.Second)
+		}
+		return sv
+	}
 	srv, err := New(ctx, Options{
-		Client: mm.New(up.URL, demo.Token), Config: cfg, Store: st, Keys: keys, Demo: true, Forges: []forge.Provider{up.Forge},
-		Jira:    jira.New(jira.Config{BaseURL: cfg.Jira.BaseURL, Email: cfg.Jira.Email, APIToken: cfg.Jira.APIToken, Projects: cfg.Jira.Projects}),
-		Grammar: languagetool.New(up.URL+"/v2", "auto", false, 5*time.Second),
+		Client: mm.New(up.URL, demo.Token), Config: cfg, Store: st, Keys: keys, Demo: true, Services: connect(cfg), Connect: connect, TelegramBase: up.URL + "/telegram",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1112,7 +1123,8 @@ func TestJiraFileRefused(t *testing.T) {
 			})
 			site := httptest.NewServer(mux)
 			defer site.Close()
-			s := &Server{log: slog.New(slog.DiscardHandler), opt: Options{Jira: jira.New(jira.Config{BaseURL: site.URL, Email: "a@b.test", APIToken: "t"})}}
+			s := &Server{log: slog.New(slog.DiscardHandler)}
+			s.live.Store(&setup{cfg: &config.Config{}, Services: Services{Jira: jira.New(jira.Config{BaseURL: site.URL, Email: "a@b.test", APIToken: "t"})}})
 			r := httptest.NewRequest("GET", jiraMediaPath+"ABC-1/"+id, nil)
 			r.SetPathValue("key", "ABC-1")
 			r.SetPathValue("media", id)

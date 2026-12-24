@@ -77,6 +77,15 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 	s.jiraRoutes(mux)
 	mux.HandleFunc("POST /v2/check", checkGrammar)
 	mux.HandleFunc("POST /v1/chat/completions", chat)
+	answer := func(v any) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, v, nil) }
+	}
+	mux.HandleFunc("GET /v1/models", answer(map[string]any{"data": []map[string]string{{"id": "demo"}, {"id": "demo-large"}}}))
+	// Telegram's Bot API, as far as setting it up asks for it.
+	mux.HandleFunc("POST /telegram/{bot}/getMe", answer(map[string]any{"ok": true, "result": map[string]any{"id": 1, "username": "harbor_demo_bot"}}))
+	mux.HandleFunc("POST /telegram/{bot}/getUpdates", answer(map[string]any{"ok": true, "result": []any{map[string]any{"update_id": 1, "message": map[string]any{
+		"message_id": 1, "from": map[string]any{"id": 4242, "username": "robin", "first_name": "Robin"}, "chat": map[string]any{"id": 4242}, "text": "/start"}}}}))
+	mux.HandleFunc("POST /telegram/{bot}/sendMessage", answer(map[string]any{"ok": true, "result": map[string]any{"message_id": 2}}))
 }
 
 func (s *Server) jiraRoutes(mux *http.ServeMux) {
@@ -86,6 +95,7 @@ func (s *Server) jiraRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET"+api+"/field", list([]map[string]string{{"id": "customfield_1", "name": "Story points"}}))
 	mux.HandleFunc("GET"+api+"/priority", list(jiraPriorities))
+	mux.HandleFunc("GET"+api+"/project/search", list(map[string]any{"values": []map[string]string{{"key": JiraProject, "name": "Berth planner"}, {"key": "OPS", "name": "Operations"}}}))
 	mux.HandleFunc("GET"+api+"/myself", list(map[string]string{"accountId": "u-you", "displayName": jiraUsers["u-you"]}))
 	mux.HandleFunc("GET"+api+"/user/assignable/search", func(w http.ResponseWriter, r *http.Request) {
 		out := []map[string]string{}
@@ -291,9 +301,11 @@ type codeHost struct {
 	threads []forge.Thread
 }
 
+const codeURL = "https://git.harbor.example"
+
 func newCodeHost() *codeHost {
 	return &codeHost{
-		Client: gitlab.New(gitlab.Config{BaseURL: "https://git.harbor.example", Token: Token}),
+		Client: gitlab.New(gitlab.Config{BaseURL: codeURL, Token: Token}),
 		changes: map[int]*forge.Change{
 			42: {
 				Repo: "harbor/planner", Number: 42, Title: "Reconnect the tide feed when its certificate changes", State: forge.StateOpen, Author: "mira",
@@ -312,6 +324,12 @@ func newCodeHost() *codeHost {
 			{ID: "t2", Resolved: true, Notes: []forge.Note{{ID: "n2", Author: "jonas", Body: "Works on my machine :ship:", Created: time.Now().Add(-20 * time.Minute)}}},
 		},
 	}
+}
+
+// Whoami is a token that can only read and ends soon, so setting it up has
+// something to say.
+func (c *codeHost) Whoami(context.Context) (forge.Account, error) {
+	return forge.Account{Login: "robin", Name: jiraUsers["u-you"], Scopes: []string{"read_api"}, Expires: time.Now().AddDate(0, 0, 20)}, nil
 }
 
 var errNoChange = errors.New("no such merge request")
@@ -412,7 +430,9 @@ func (s *Server) Configure(cfg *config.Config) {
 	on := true
 	cfg.ServerURL, cfg.SQLTab = s.URL, &on
 	cfg.Summary.Endpoint, cfg.Summary.Model = s.URL, "demo"
+	cfg.LanguageTool.Enabled, cfg.LanguageTool.ServerURL = &on, s.URL+"/v2"
 	cfg.Jira = config.JiraConfig{BaseURL: s.URL, Email: "robin@harbor.example", APIToken: Token, Projects: []string{JiraProject}}
+	cfg.GitLab = config.GitLabConfig{BaseURL: codeURL, Token: Token}
 	cfg.CombinedChannels = []config.CombinedChannelConfig{{Name: "Planner crew", Members: []string{"mira"}, Channels: []string{"harbor/berth-planner"}}}
 	cfg.LocalTeams = []config.LocalTeamConfig{{
 		Name: "Planner", Members: []string{"mira", "jonas", "lars"}, Combined: []string{"Planner crew"},

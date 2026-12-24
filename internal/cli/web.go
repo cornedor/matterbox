@@ -104,6 +104,7 @@ func runWeb(ctx context.Context, f webFlags) error {
 	if opt.Token, err = webToken(); err != nil {
 		return err
 	}
+	opt.Remote = f.listen.Remote
 	opt.Version, opt.AllowedHosts = versionName(readBuildStamp()), f.hosts
 	opt.Log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	if host, _, err := net.SplitHostPort(f.listen.Addr); err == nil && host != "" {
@@ -180,10 +181,12 @@ func accountOptions() (web.Options, error) {
 	if err != nil {
 		return web.Options{}, err
 	}
-	if key := os.Getenv("GIPHY_API_KEY"); key != "" {
-		cfg.Giphy.APIKey = key
-	}
-	opt := web.Options{Client: client, Config: cfg, Store: openWebStore(cfg), Jira: jiraClient(cfg), Forges: forges(cfg)}
+	return web.Options{Client: client, Config: cfg, Store: openWebStore(cfg), Services: services(cfg), Connect: services}, nil
+}
+
+// services are the outside systems cfg sets up.
+func services(cfg *config.Config) web.Services {
+	opt := web.Services{Jira: jiraClient(cfg), Forges: forges(cfg)}
 	if e := cfg.Embeddings; e.Endpoint != "" && e.Model != "" {
 		opt.Embed = embed.New(e.Endpoint, e.APIKey, e.Model, e.Dim)
 	}
@@ -191,7 +194,7 @@ func accountOptions() (web.Options, error) {
 		picky := cfg.LanguageTool.Picky != nil && *cfg.LanguageTool.Picky
 		opt.Grammar = languagetool.New(cfg.LanguageTool.ServerURL, cfg.LanguageTool.Language, picky, grammarTimeout)
 	}
-	return opt, nil
+	return opt
 }
 
 // openWebStore opens the message cache; without it the page works, but has no
@@ -262,10 +265,15 @@ func demoOptions() (web.Options, func(), error) {
 		return web.Options{}, cleanup, err
 	}
 	srv.Configure(cfg)
-	opt := web.Options{
-		Client: mm.New(srv.URL, demo.Token), Config: cfg, Store: openWebStore(cfg), Demo: true, Jira: jiraClient(cfg),
-		Forges: []forge.Provider{srv.Forge}, Grammar: languagetool.New(srv.URL+"/v2", "auto", false, grammarTimeout),
+	if err := config.Save(cfg); err != nil { // the settings change the file
+		return web.Options{}, cleanup, err
 	}
+	connect := func(cfg *config.Config) web.Services {
+		sv := services(cfg)
+		sv.Forges = []forge.Provider{srv.Forge}
+		return sv
+	}
+	opt := web.Options{Client: mm.New(srv.URL, demo.Token), Config: cfg, Store: openWebStore(cfg), Demo: true, Services: connect(cfg), Connect: connect, TelegramBase: srv.URL + "/telegram"}
 	if opt.Store != nil {
 		// The demo starts with a history, so search works from the first minute.
 		err = opt.Store.UpsertMany(srv.Posts())

@@ -362,12 +362,12 @@ func (s *Server) previews(embeds []*model.PostEmbed) []linkPreview {
 
 func (s *Server) refs(text string) []refView {
 	var out []refView
-	if j := s.opt.Jira; j != nil && j.Enabled() {
-		for _, r := range jira.Refs(text, j.BaseURL(), s.cfg.Jira.Projects) {
+	if j := s.now().Jira; j != nil && j.Enabled() {
+		for _, r := range jira.Refs(text, j.BaseURL(), s.now().cfg.Jira.Projects) {
 			out = append(out, refView{Kind: "jira", Key: r.Key, Label: r.Key, URL: j.BrowseURL(r.Key), Auto: true})
 		}
 	}
-	for i, f := range s.opt.Forges {
+	for i, f := range s.now().Forges {
 		if !f.Enabled() {
 			continue
 		}

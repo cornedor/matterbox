@@ -100,7 +100,7 @@ func (s *Server) composed(name, args string) (text string, ok bool, err error) {
 		return ui.KaomojiMessage(args, shrug), true, nil
 	case "kaomoji":
 		face, rest := ui.SplitFirstArg(args)
-		for _, k := range ui.Kaomojis(s.cfg.KaomojiOptions) {
+		for _, k := range ui.Kaomojis(s.now().cfg.KaomojiOptions) {
 			if strings.EqualFold(k.Name, face) {
 				return ui.KaomojiMessage(rest, k.Text), true, nil
 			}
@@ -182,7 +182,7 @@ func (s *Server) paste(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if md, ok := ui.ExpandGiphy(r.Context(), s.cfg.Giphy, strings.TrimSpace(in.Text)); ok {
+	if md, ok := ui.ExpandGiphy(r.Context(), s.now().cfg.Giphy, strings.TrimSpace(in.Text)); ok {
 		return textBody{Text: md}, nil
 	}
 	text, _ := ui.PasteTables(in.Text)
@@ -198,14 +198,15 @@ type grammarMatch struct {
 }
 
 func (s *Server) grammar(r *http.Request) (any, error) {
-	if s.opt.Grammar == nil {
+	checker := s.now().Grammar
+	if checker == nil {
 		return nil, unavailable("the grammar check is off (language_tool in the config)")
 	}
 	in, err := body[textBody](r)
 	if err != nil {
 		return nil, err
 	}
-	matches, err := s.opt.Grammar.Check(r.Context(), in.Text)
+	matches, err := checker.Check(r.Context(), in.Text)
 	if err != nil {
 		return nil, err
 	}

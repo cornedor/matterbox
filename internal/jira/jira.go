@@ -633,6 +633,27 @@ func (c *Client) Myself(ctx context.Context) (User, error) {
 	return u, nil
 }
 
+// Projects lists the projects the account can see, by key, the first 50 of them.
+func (c *Client) Projects(ctx context.Context) ([]Option, error) {
+	if !c.Enabled() {
+		return nil, errNotConfigured
+	}
+	var resp struct {
+		Values []struct {
+			Key  string `json:"key"`
+			Name string `json:"name"`
+		} `json:"values"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/rest/api/3/project/search?maxResults=50&orderBy=key", "the projects", nil, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]Option, 0, len(resp.Values))
+	for _, p := range resp.Values {
+		out = append(out, Option{ID: p.Key, Name: p.Name})
+	}
+	return out, nil
+}
+
 // SetAssignee assigns the issue to accountID, or unassigns it when accountID is
 // "" (sends accountId:null). Invalidates the cache.
 func (c *Client) SetAssignee(ctx context.Context, key, accountID string) error {

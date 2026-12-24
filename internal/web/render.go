@@ -242,12 +242,12 @@ func (r *renderer) inline(src string) string {
 }
 
 func (r *renderer) jiraKeys(text string) map[string]bool {
-	j := r.s.opt.Jira
+	j := r.s.now().Jira
 	if j == nil || !j.Enabled() {
 		return nil
 	}
 	keys := map[string]bool{}
-	for _, ref := range jira.Refs(text, j.BaseURL(), r.s.cfg.Jira.Projects) {
+	for _, ref := range jira.Refs(text, j.BaseURL(), r.s.now().cfg.Jira.Projects) {
 		keys[ref.Key] = true
 	}
 	return keys

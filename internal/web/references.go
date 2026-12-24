@@ -46,21 +46,23 @@ var errNoJira = unavailable("Jira is not configured")
 // jiraRoute registers an endpoint on one issue: /jira/{key}….
 func (s *Server) jiraRoute(method, suffix string, h func(r *http.Request, j *jira.Client, key string) (any, error)) {
 	s.api(method+" /jira/{key}"+suffix, func(r *http.Request) (any, error) {
-		if s.opt.Jira == nil || !s.opt.Jira.Enabled() {
+		j := s.now().Jira
+		if j == nil || !j.Enabled() {
 			return nil, errNoJira
 		}
-		return h(r, s.opt.Jira, r.PathValue("key"))
+		return h(r, j, r.PathValue("key"))
 	})
 }
 
 // serveJiraMedia answers a file a document of the issue names: a picture to
 // show, anything else to save.
 func (s *Server) serveJiraMedia(w http.ResponseWriter, r *http.Request) {
-	if s.opt.Jira == nil || !s.opt.Jira.Enabled() {
+	j := s.now().Jira
+	if j == nil || !j.Enabled() {
 		s.refuse(w, r, errNoJira)
 		return
 	}
-	name, body, err := s.opt.Jira.OpenMedia(r.Context(), r.PathValue("key"), r.PathValue("media"))
+	name, body, err := j.OpenMedia(r.Context(), r.PathValue("key"), r.PathValue("media"))
 	if err == nil {
 		defer body.Close()
 		w.Header().Set("Cache-Control", pictureCache)
@@ -127,7 +129,7 @@ func (s *Server) getIssue(r *http.Request, j *jira.Client, key string) (any, err
 	v := issueView{
 		Key: is.Key, Summary: safeterm.Line(is.Summary), Type: is.Type, Status: is.Status, Priority: is.Priority, PriorityID: is.PriorityID,
 		Assignee: safeterm.Line(is.Assignee), AssigneeID: is.AssigneeAccountID, Reporter: safeterm.Line(is.Reporter), Points: is.StoryPoints,
-		Labels: orEmpty(is.Labels), Updated: is.Updated, URL: webURL(is.URL), Site: j.BaseURL(), Projects: orEmpty(s.cfg.Jira.Projects), Description: filled(is.DescriptionDoc), Comments: []commentView{}, Total: is.CommentTotal,
+		Labels: orEmpty(is.Labels), Updated: is.Updated, URL: webURL(is.URL), Site: j.BaseURL(), Projects: orEmpty(s.now().cfg.Jira.Projects), Description: filled(is.DescriptionDoc), Comments: []commentView{}, Total: is.CommentTotal,
 	}
 	for _, c := range is.Comments {
 		v.Comments = append(v.Comments, commentView{Author: safeterm.Line(c.Author), AuthorID: c.AuthorID, Doc: c.BodyDoc, At: c.Created})
@@ -234,15 +236,16 @@ type change struct {
 // /forge/{index}/{number}…?repo=group/project.
 func (s *Server) forgeRoute(method, suffix string, h func(r *http.Request, c change) (any, error)) {
 	s.api(method+" /forge/{forge}/{number}"+suffix, func(r *http.Request) (any, error) {
+		forges := s.now().Forges
 		i, err := strconv.Atoi(r.PathValue("forge"))
-		if err != nil || i < 0 || i >= len(s.opt.Forges) || !s.opt.Forges[i].Enabled() {
+		if err != nil || i < 0 || i >= len(forges) || !forges[i].Enabled() {
 			return nil, notFound("no such code host")
 		}
 		number, err := strconv.Atoi(r.PathValue("number"))
 		if err != nil {
 			return nil, badRequest("not a number")
 		}
-		return h(r, change{s.opt.Forges[i], r.URL.Query().Get("repo"), number})
+		return h(r, change{forges[i], r.URL.Query().Get("repo"), number})
 	})
 }
 

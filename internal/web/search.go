@@ -70,16 +70,17 @@ func (s *Server) getSearch(r *http.Request) (any, error) {
 
 func (s *Server) search(ctx context.Context, q ui.SearchQuery, limit int) (hits []store.SearchHit, mode string, err error) {
 	scope := s.hub.channelsMatching(q.Team, q.In)
-	if !q.Semantic || s.opt.Embed == nil {
+	now := s.now()
+	if !q.Semantic || now.Embed == nil {
 		hits, err = s.store.Search(q.Text, scope, limit, searchContext)
 		return hits, "keyword", err
 	}
-	vec, err := s.opt.Embed.EmbedOne(ctx, embed.QueryText(q.Text))
+	vec, err := now.Embed.EmbedOne(ctx, embed.QueryText(q.Text))
 	if err != nil {
 		s.log.Warn("embed search query", "error", err)
 		return nil, "", unavailable("semantic search is unavailable: is the embeddings server up? (scripts/llama-embeddings.sh)")
 	}
-	tag := semindex.ModelTag(s.cfg.Embeddings.Model, s.cfg.Embeddings.Dim)
+	tag := semindex.ModelTag(now.cfg.Embeddings.Model, now.cfg.Embeddings.Dim)
 	hits, _, err = s.store.SearchHybrid(q.Text, vec, tag, store.HybridScope{ChannelIDs: scope}, limit, 0, searchContext)
 	return hits, "semantic", err
 }
@@ -248,7 +249,7 @@ func (s *Server) getStats(*http.Request) (any, error) {
 
 // runSQL answers a read-only query on the message cache.
 func (s *Server) runSQL(r *http.Request) (any, error) {
-	if s.store == nil || !deref(s.cfg.SQLTab, false) {
+	if s.store == nil || !deref(s.now().cfg.SQLTab, false) {
 		return nil, unavailable("the SQL view is off (sql_tab in the config)")
 	}
 	in, err := body[struct {
