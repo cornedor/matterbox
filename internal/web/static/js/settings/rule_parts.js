@@ -28,7 +28,8 @@ function readLength(text) {
 }
 const writeLength = (n, unit) => (unit === 'd' ? n * 24 + 'h' : n + unit);
 const sayLength = text => { const l = readLength(text); return l ? (l[0] === 1 ? '' : l[0] + ' ') + UNITS.find(([u]) => u === l[1])[1].slice(0, l[0] === 1 ? -1 : undefined) : text; };
-function length(label, value, set) {
+// length edits one; a length of another kind stays text.
+export function length(label, value, set) {
   const now = readLength(value);
   if (!now) return input(label, value, set, { placeholder: '1h30m', mono: true });
   let [n, unit] = now;
@@ -184,8 +185,13 @@ export const ACTIONS = [
   { type: 'react', name: 'Add a reaction', icon: 'smile', desc: 'An emoji from you', needsPost: true, blank: { emoji: 'eyes' }, say: a => 'react with :' + (a.emoji || '…') + ':', edit: (a, set) => field('Emoji', input('Emoji', a.emoji, v => set({ emoji: emojiName(v) }), { placeholder: 'eyes' }), 'The name, without colons') },
   { type: 'mark_read', name: 'Mark the channel as read', icon: 'check-check', desc: 'With everything in it', needsPost: true, blank: {}, say: () => 'mark the channel as read' },
   { type: 'exec', name: 'Run a program', icon: 'code', desc: 'On the machine of the daemon', outside: true, blank: { command: [] }, say: a => 'run ' + (arr(a.command)[0] || 'a program').split('/').at(-1),
-    edit: (a, set) => field('Command', h('textarea.input.mono', { rows: 3, 'aria-label': 'Command', spellcheck: false, placeholder: 'notify-send\n{{ .author }} mentioned you\n{{ .message }}', oninput: e => set({ command: e.target.value.split('\n').filter(x => x !== '') }) }, arr(a.command).join('\n')),
-      'The program, then every argument on a line of its own. No shell is between them, so spaces and quotes are safe. The program also gets the message as JSON on its input, and has 30 seconds.') },
+    edit(a, set, redraw) {
+      const all = arr(a.command).length ? arr(a.command) : [''], put = (i, v) => { all[i] = v; set({ command: [...all] }); };
+      return field('Command', h('div.ru-lines', all.map((x, i) => h('div.ru-line', h('textarea.input.mono', { rows: x.split('\n').length, 'aria-label': i ? 'Argument ' + i : 'Program', spellcheck: false, placeholder: i ? 'An argument' : '/home/me/bin/page-me.sh', oninput: e => { e.target.rows = e.target.value.split('\n').length; put(i, e.target.value); } }, x),
+        i > 0 && h('button.btn.ghost.sq', { type: 'button', 'aria-label': 'Remove argument ' + i, onclick: () => { set({ command: all.filter((_, j) => j !== i) }); redraw(); } }, icon('x')))),
+      h('div', h('button.btn.ghost', { type: 'button', onclick: () => { set({ command: [...all, ''] }); redraw(); } }, icon('plus'), 'Add an argument'))),
+      'The program, and each argument in a field of its own. No shell is between them, so spaces and quotes are safe. {{ .author }} and {{ .message }} are filled in. The program also gets the message as JSON on its input, and has 30 seconds.');
+    } },
   { type: 'webhook', name: 'Call a webhook', icon: 'zap', desc: 'Send the message to another system', outside: true, blank: { url: '' }, say: a => { let host = 'a webhook'; try { host = new URL(a.url).host; } catch (e) { /* not typed yet */ } return 'send it to ' + host; },
     edit: (a, set, redraw) => [field('Address', input('Address', a.url, v => set({ url: v }), { placeholder: 'https://hooks.example.com/incidents', mono: true }), 'It gets the message as JSON, with a POST.'), headers(a.headers, v => set({ headers: v }), redraw)] },
   { type: 'state_set', name: 'Remember something', icon: 'database', desc: 'For another rule, or the next time', group: 'Notes between rules', blank: { key: '', value: '1' }, say: a => 'remember ' + quote(a.key || '…'),

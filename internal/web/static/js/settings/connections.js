@@ -6,7 +6,7 @@ import api from '../lib/api.js';
 import { store } from '../store.js';
 import { app } from '../ctx.js';
 import { config } from './config.js';
-import { chipList, segments, toggle } from './rows.js';
+import { chipList, keepFocus, segments, toggle } from './rows.js';
 import { command } from './config_pages.js';
 
 const web = url => (/^https?:\/\//i.test(url) ? url : url && 'https://' + url).replace(/\/+$/, '');
@@ -189,11 +189,8 @@ function guideFor(service) {
     live(draw) {
       const el = h('div.gd-live');
       lives.push(() => {
-        const at = el.contains(document.activeElement) ? document.activeElement : null;
-        if (at && at.matches('input')) return;
-        const nth = at ? [...el.querySelectorAll('button, a')].indexOf(at) : -1;
-        el.replaceChildren(...[draw()].flat().filter(Boolean));
-        if (nth >= 0 && el.querySelectorAll('button, a')[nth]) el.querySelectorAll('button, a')[nth].focus();
+        if (el.contains(document.activeElement) && document.activeElement.matches('input')) return;
+        keepFocus(el, () => el.replaceChildren(...[draw()].flat().filter(Boolean)));
       });
       return el;
     },
@@ -207,7 +204,7 @@ function guideFor(service) {
     secret(path, label, isInLive = false) {
       const s = config.secret(path), input = h('input.input.mono', { name: path, type: 'password', autocomplete: 'new-password', spellcheck: false, value: form[path] || '', placeholder: s.set && !s.from ? 'Saved. Paste another to replace it' : 'Paste it here', oninput: e => g.set(path, e.target.value.trim()) });
       const eye = h('button.btn.ghost.sq', { type: 'button', title: 'Show or hide', 'aria-label': 'Show or hide what you typed', onclick: () => { input.type = input.type === 'password' ? 'text' : 'password'; } }, icon('eye'));
-      const from = s.set && s.from && note('circle-check', 'There is one already, from ', h('b', s.from), '.', !/^[A-Z_]+$/.test(s.from) || path === 'gitlab.token' ? ' One you paste here goes first.' : ' That one always goes first, so change it there.');
+      const from = s.set && s.from && note('circle-check', 'There is one already, from ', h('b', s.from), '.', !/^[A-Z_]+$/.test(s.from) ? ' One you paste here goes first.' : ' That one always goes first, so change it there.');
       const field = h('label.field', h('span.field-label', label), h('span.gd-secret', input, eye));
       return isInLive ? h('div', from, field) : [from, field];
     },
@@ -241,17 +238,26 @@ function mountGuide(host, service) {
   const g = guide = guideFor(service);
   said = null;
   const isOn = service.isOn(), result = h('div');
+  let isSaving = false;
   async function save(isForced) {
+    if (isSaving) return;
+    isSaving = true;
+    try { await tryAndSave(isForced); } finally { isSaving = false; }
+  }
+  // Leaving the guide, or changing a field while it is tried, stops the save.
+  async function tryAndSave(isForced) {
+    result.replaceChildren();
     if (service.test && !isForced && !g.isOK()) {
       const r = await g.test();
-      if (!r) return;
+      if (!r || guide !== g) return;
+      if (r.ok && !g.isOK()) { result.replaceChildren(h('div.gd-stop', 'You changed something while it was tried. Save it again.')); return; }
       if (!r.ok) { result.replaceChildren(h('div.gd-stop', h('span', 'It isn’t saved: the connection didn’t work.'), h('button.btn.ghost', { type: 'button', onclick: () => save(true) }, 'Save it anyway'))); return; }
     }
     const missing = service.missing && !isForced && service.missing(g);
     if (missing) { result.replaceChildren(h('div.gd-stop', missing)); return; }
     try { await config.save({ ...g.patch(), ...(service.save || {}) }); } catch (e) { app.ui.errToast(e); return; }
     app.ui.toast(service.name + (service.isOn() ? ' is set up' : ' is saved'), { kind: 'ok' });
-    app.go(back());
+    if (guide === g) app.go(back());
   }
   async function disconnect() {
     const secret = service.off.find(p => p in config.view.secrets);

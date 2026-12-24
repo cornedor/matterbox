@@ -10,27 +10,44 @@ import { store } from '../store.js';
 import { app } from '../ctx.js';
 import { config } from './config.js';
 import { daemonCard } from './config_pages.js';
-import { segments, toggle } from './rows.js';
-import { ACTIONS, EVENTS, LIMITS, NOTIFY, TEMPLATES, action, arr, condition, conditionsFor, dayPicker, describe, edit, emojiName, eventsOf, isReaction, isTimed, readCron, writeCron } from './rule_parts.js';
+import { keepFocus, segments, toggle } from './rows.js';
+import { ACTIONS, EVENTS, LIMITS, NOTIFY, TEMPLATES, action, arr, condition, conditionsFor, dayPicker, describe, edit, emojiName, eventsOf, isTimed, length, readCron, writeCron } from './rule_parts.js';
 
 const HOME = '/settings/rules', SOON = 350;
 let view = null; // the rules as the server has them: {rules, was, state, daemon, remote, telegram}
-const drafts = new Map(); // edits that aren't saved, by the address of their rule
+const drafts = new Map(); // edits that aren't saved, by the rule they are of as it is saved, or 'new'
+// textOf is what a rule says, whatever the order it says it in.
+const textOf = x => JSON.stringify(x, (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+const draftKey = rule => (rule ? textOf(rule) : 'new');
 const clone = x => JSON.parse(JSON.stringify(x));
 const nameOf = (r, i) => r.name || 'rule ' + (i + 1);
-const outside = r => arr(r.actions).some(a => action(a.type).outside);
+const outsideOf = r => arr(r.actions).filter(a => action(a.type).outside), outside = r => outsideOf(r).length > 0;
 const later = fn => { let t = 0; return () => { clearTimeout(t); t = setTimeout(fn, SOON); }; };
 // The names of the conditions in an answer of the server.
 const whyName = why => (why.startsWith('state') ? condition('state') : condition(why.split('/')[0]) || { name: why }).name.toLowerCase();
 
-async function save(rules) {
-  try { view = await api.put('/rules', { was: view.was, rules }); } catch (e) {
-    app.ui.errToast(e);
-    if (e.status === 409) view = await api.get('/rules');
-    return false;
-  }
-  config.load().catch(() => {}); // it counts the rules
-  return true;
+// A rule is known by what it says, so a change ends up at the right one when the list moved in the meantime.
+const same = (a, b) => textOf(a) === textOf(b);
+const placeOf = (all, rule, near = 0) => (all[near] && same(all[near], rule) ? near : all.findIndex(r => same(r, rule)));
+let queue = Promise.resolve(true);
+// save writes what change makes of the rules as they are by then, and once more when they were changed elsewhere. change
+// gives null when it no longer can.
+function save(change) {
+  queue = queue.then(async () => {
+    for (let isAgain = false; ; isAgain = true) {
+      const rules = change(rulesNow());
+      if (!rules) { app.ui.toast('That rule was changed or deleted in the meantime', { kind: 'err' }); return false; }
+      try {
+        view = await api.put('/rules', { was: view.was, rules });
+        config.load().catch(() => {}); // it counts the rules
+        return true;
+      } catch (e) {
+        if (e.status !== 409 || isAgain) { app.ui.errToast(e); return false; }
+        view = await api.get('/rules').catch(() => view);
+      }
+    }
+  });
+  return queue;
 }
 const rulesNow = () => view.rules.map(v => v.rule);
 
@@ -40,36 +57,45 @@ export function mountRules(host, item) {
   host.replaceChildren(h('div.empty', 'Loading…'));
   api.get('/rules').then(v => { view = v; show(); }, e => { if (!isGone) host.replaceChildren(h('div.empty', h('h2', 'The rules could not be read'), h('p', e.message))); });
   // The list follows the daemon and other windows; an edit is left alone.
-  const stop = bus.on('config', () => { if (!item) api.get('/rules').then(v => { if (JSON.stringify(v) !== JSON.stringify(view)) { view = v; if (!host.contains(document.activeElement) || !document.activeElement.matches('input, textarea')) show(); } }).catch(() => {}); });
+  const stop = bus.on('config', () => { if (!item) api.get('/rules').then(v => { if (isGone || !part || same(v, view)) return; view = v; part.draw(); }).catch(() => {}); });
   return { dispose() { isGone = true; stop(); if (part) part.dispose(); } };
 }
 
 // ---- the list
 function list(host) {
   const tryIt = tester();
-  const change = async (rules, said) => { const before = rulesNow(); if (await save(rules)) { if (said) app.ui.toast(said, { action: { label: 'Undo', run: async () => { await save(before); draw(); } } }); draw(); } else draw(); };
+  let isGone = false;
+  // undo is the change that takes this one back, and leaves alone what came after it.
+  const change = async (fn, said, undo) => { if (await save(fn) && said) app.ui.toast(said, { action: { label: 'Undo', run: async () => { await save(undo); draw(); } } }); draw(); };
   const start = rule => { drafts.set('new', { ...clone(rule), name: free(rule.name) }); app.go(HOME + '/new'); };
   const free = name => { let n = 1, s = name; while (rulesNow().some(r => r.name === s)) s = name + ' ' + ++n; return s; };
 
+  // shift puts a rule in the place of another.
+  const shift = (rule, other) => change(all => { const from = placeOf(all, rule), to = placeOf(all, other), next = [...all]; if (from < 0 || to < 0) return null; next.splice(to, 0, ...next.splice(from, 1)); return next; });
+  // moveDraft keeps an unsaved edit with its rule when that is turned on or off.
+  const moveDraft = (old, now) => { const d = drafts.get(draftKey(old)); if (!d || same(old, now)) return; drafts.delete(draftKey(old)); if (now.disabled) d.disabled = true; else delete d.disabled; drafts.set(draftKey(now), d); };
   function card(v, i) {
-    const r = v.rule, all = rulesNow(), said = describe(r), move = to => { const next = [...all]; next.splice(to, 0, ...next.splice(i, 1)); change(next); };
+    const r = v.rule, count = view.rules.length, said = describe(r);
+    const move = to => shift(r, view.rules[to].rule);
+    const turn = on => change(all => { const at = placeOf(all, r, i); if (at < 0) return null; const next = { ...all[at] }; if (on) delete next.disabled; else next.disabled = true; moveDraft(r, next); return all.map((x, j) => (j === at ? next : x)); });
+    const drop = () => { let at = i; change(all => { at = placeOf(all, r, i); return at < 0 ? null : all.filter((_, j) => j !== at); }, nameOf(r, i) + ' is deleted', all => [...all.slice(0, at), r, ...all.slice(at)]); };
     const more = e => { const at = e.currentTarget.getBoundingClientRect(); ctxMenu([
       { label: 'Edit', run: () => app.go(HOME + '/' + (i + 1)) }, { label: 'Make a copy', run: () => start(r) }, '-',
-      ...(i > 0 ? [{ label: 'Try it earlier', run: () => move(i - 1) }] : []), ...(i < all.length - 1 ? [{ label: 'Try it later', run: () => move(i + 1) }] : []), '-',
-      { label: 'Delete', danger: true, run: () => change(all.filter((_, j) => j !== i), nameOf(r, i) + ' is deleted') },
+      ...(i > 0 ? [{ label: 'Try it earlier', run: () => move(i - 1) }] : []), ...(i < count - 1 ? [{ label: 'Try it later', run: () => move(i + 1) }] : []), '-',
+      { label: 'Delete', danger: true, run: drop },
     ], at.right, at.bottom); };
     const el = h('div.ru-card' + (r.disabled ? '.off' : '') + (v.error ? '.bad' : ''), { draggable: 'true', dataset: { i } },
       h('span.ru-grip', { title: 'Drag to change the order' }, icon('grip-vertical')),
-      h('button.ru-open', { type: 'button', dataset: { nav: '' }, 'aria-label': 'Edit ' + nameOf(r, i), onclick: () => app.go(HOME + '/' + (i + 1)) }, h('b', nameOf(r, i)), drafts.has(String(i + 1)) && h('span.chip', 'not saved yet'),
+      h('button.ru-open', { type: 'button', dataset: { nav: '' }, 'aria-label': 'Edit ' + nameOf(r, i), onclick: () => app.go(HOME + '/' + (i + 1)) }, h('b', nameOf(r, i)), drafts.has(draftKey(r)) && h('span.chip', 'not saved yet'),
         h('span.ru-said', said.when, h('span.ru-then', icon('chevron-right'), said.then)),
         v.error ? h('span.ru-meta.st-err', icon('circle-alert'), v.error) : h('span.ru-meta', [r.disabled ? 'Off' : '', v.fired ? 'Did its work ' + plural(v.fired, 'time') + ', last ' + ago(v.last) : 'Not used yet', !r.disabled && v.next && 'next ' + dateTime(v.next)].filter(Boolean).join(' · '))),
-      toggle(nameOf(r, i), !r.disabled, on => change(all.map((x, j) => (j === i ? { ...x, disabled: !on } : x)))),
+      toggle(nameOf(r, i), !r.disabled, turn),
       h('button.btn.ghost.sq', { type: 'button', title: 'More', 'aria-label': 'More for ' + nameOf(r, i), onclick: more }, icon('ellipsis')));
     el.ondragstart = e => { e.dataTransfer.setData('text/x-rule', String(i)); e.dataTransfer.effectAllowed = 'move'; el.classList.add('drag'); };
     el.ondragend = () => el.classList.remove('drag');
     el.ondragover = e => { if (e.dataTransfer.types.includes('text/x-rule')) { e.preventDefault(); el.classList.add('over'); } };
     el.ondragleave = () => el.classList.remove('over');
-    el.ondrop = e => { el.classList.remove('over'); const from = e.dataTransfer.getData('text/x-rule'); if (from === '' || Number(from) === i) return; e.preventDefault(); const next = [...all]; next.splice(i, 0, ...next.splice(Number(from), 1)); change(next); };
+    el.ondrop = e => { el.classList.remove('over'); const from = e.dataTransfer.getData('text/x-rule'); if (from === '' || Number(from) === i) return; e.preventDefault(); shift(view.rules[from].rule, r); };
     return el;
   }
   // What the daemon does by itself, which stops with the first rule of your own.
@@ -78,7 +104,7 @@ function list(host) {
   const missing = () => {
     const isOn = r => !r.disabled && arr(r.actions).some(a => a.type === 'notify'), gone = builtIn().filter(b => !rulesNow().some(r => isOn(r) && (JSON.stringify(b.match) === JSON.stringify(r.match) || !Object.keys(r.match || {}).length)));
     if (!view.telegram || !gone.length || rulesNow().every(r => r.disabled)) return null;
-    return h('div.gd-note', icon('info'), h('span', 'You have rules of your own, so the built-in notification for ' + gone.map(r => r.name).join(' and ') + ' is off.'), h('button.btn', { type: 'button', onclick: () => change([...rulesNow(), ...clone(gone)], 'Added') }, 'Add it as a rule'));
+    return h('div.gd-note', icon('info'), h('span', 'You have rules of your own, so the built-in notification for ' + gone.map(r => r.name).join(' and ') + ' is off.'), h('button.btn', { type: 'button', onclick: () => change(all => [...all, ...clone(gone)], 'Added', all => all.filter(r => !gone.some(g => same(r, g)))) }, 'Add it as a rule'));
   };
   const usesPhone = () => rulesNow().some(r => !r.disabled && arr(r.actions).some(a => a.type === 'notify'));
   function ledger() {
@@ -89,7 +115,10 @@ function list(host) {
       h('button.btn.ghost.sq', { type: 'button', title: 'Forget', 'aria-label': 'Forget ' + key, onclick: () => { put(key, null); app.ui.toast('Forgot ' + key, { action: { label: 'Undo', run: () => put(key, value) } }); } }, icon('x'))))));
   }
   function draw() {
-    if (!host.isConnected) return;
+    if (isGone || !host.isConnected) return;
+    keepFocus(host, paint);
+  }
+  function paint() {
     const rules = view.rules, isOwn = rules.some(v => !v.rule.disabled);
     host.replaceChildren(...[h('div.ru-top', h('div', h('h2.st-title', 'Rules'), h('p.st-note', 'What matterbox does with a message while you do something else.')), h('button.btn.primary', { type: 'button', onclick: () => { drafts.delete('new'); app.go(HOME + '/new'); } }, icon('plus'), 'New rule')),
       daemonCard(view.daemon, { rules: true }), !isOwn && own(), missing(),
@@ -100,7 +129,7 @@ function list(host) {
     tryIt.run();
   }
   draw();
-  return { dispose() {} };
+  return { draw, dispose() { isGone = true; } };
 }
 const mine = rule => { const r = clone(rule); if (r.match && arr(r.match.reactor)[0] === '$me') r.match.reactor = [store.self().username]; return r; };
 
@@ -137,8 +166,8 @@ function tester() {
 const blank = () => ({ name: '', match: {}, actions: [] });
 function editor(host, item) {
   const at = item === 'new' ? -1 : Number(item) - 1, saved = at >= 0 && view.rules[at];
-  if (at !== -1 && !saved) { app.go(HOME, { replace: true }); return { dispose() {} }; }
-  const rule = drafts.get(item) || (saved ? clone(saved.rule) : blank());
+  if (at !== -1 && !saved) { app.go(HOME, { replace: true }); return { draw() {}, dispose() {} }; }
+  const key = draftKey(saved && saved.rule), isEdited = drafts.has(key), rule = drafts.get(key) || (saved ? clone(saved.rule) : blank());
   rule.match = rule.match || {};
   rule.actions = arr(rule.actions);
   let turn = 0, isGone = false;
@@ -150,7 +179,7 @@ function editor(host, item) {
     const isEmpty = v => v === undefined || v === '' || (Array.isArray(v) && !v.length) || (v && typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
     const tidy = o => Object.fromEntries(Object.entries(o).filter(([, v]) => !isEmpty(v)));
     const r = tidy({ ...rule, match: tidy({ ...rule.match, not: rule.match.not && tidy(rule.match.not) }), actions: undefined });
-    return { ...r, match: r.match || {}, actions: rule.actions.map(a => tidy(a)) };
+    return { ...r, match: r.match || {}, actions: rule.actions.map(a => tidy(a.command && !a.command[0] ? { ...a, command: [] } : a)) };
   };
   const look = later(async () => {
     const mineNow = ++turn, r = sent();
@@ -175,7 +204,7 @@ function editor(host, item) {
       h('div.ru-hits', v.matches.slice(0, 8).map(p => h('a.ru-hit', { href: '/pl/' + p.id, title: 'Open the message', onclick: e => { e.preventDefault(); app.go('/pl/' + p.id); } }, h('span', h('b', p.author), ' in ' + p.channel, h('small', ago(p.at))), h('span', p.text || 'a file or an attachment')))));
   }
   function changed() {
-    drafts.set(item, rule);
+    drafts.set(key, rule);
     const s = describe(rule);
     const m = rule.match, empty = Object.keys(m).filter(id => condition(id) && (m[id] === '' || (Array.isArray(m[id]) && !m[id].length) || (id === 'not' && !Object.keys(m.not).length))).map(id => condition(id).name);
     words.replaceChildren(h('p', s.when), h('p.ru-then', icon('chevron-right'), s.then + '.'), empty.length ? h('p.st-warn', icon('triangle-alert'), h('span', 'Still empty, so it doesn’t count: ' + empty.join(', '))) : '');
@@ -187,10 +216,7 @@ function editor(host, item) {
   const section = (title, desc, draw) => {
     const body = h('div.ru-body');
     const paint = () => {
-      const nth = body.contains(document.activeElement) ? [...body.querySelectorAll('button, input, select, textarea')].indexOf(document.activeElement) : -1;
-      body.replaceChildren(...[draw(paint)].flat(3).filter(Boolean));
-      const next = nth >= 0 && body.querySelectorAll('button, input, select, textarea')[nth];
-      if (next) next.focus({ preventScroll: true });
+      keepFocus(body, () => body.replaceChildren(...[draw(paint)].flat(3).filter(Boolean)));
     };
     parts.push(paint);
     return h('section.ru-part', h('header', h('h3', title), desc && h('span', desc)), body);
@@ -216,11 +242,10 @@ function editor(host, item) {
   function schedule() {
     const s = rule.schedule, c = readCron(s.cron), mode = s.every ? 'every' : asCron || !c ? 'cron' : 'time', put = next => { rule.schedule = next; changed(); };
     const ALL = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-    const every = /^(\d+)(m|h)$/.exec((s.every || '').replace(/(\dh)0m/, '$1').replace(/0s$/, '')) || ['', '1', 'h'], units = [['m', 'minutes'], ['h', 'hours']];
     return h('div.ru-schedule', segments('How', [['time', 'On days, at a time'], ['every', 'Every so often'], ['cron', 'As in crontab']], mode, m => { asCron = m === 'cron'; put(m === 'every' ? { every: '1h' } : { cron: s.cron && (c || asCron) ? s.cron : '0 9 * * 1-5' }); parts[0](); }),
       mode === 'time' && h('div.row.ru-wrap', dayPicker(c.days.length ? c.days : ALL, days => { if (days.length) { put({ cron: writeCron({ ...c, days }) }); parts[0](); } }), 'at',
         h('input.input.st-time', { type: 'time', value: c.time, 'aria-label': 'Time', oninput: e => { if (e.target.value) put({ cron: writeCron({ time: e.target.value, days: (readCron(rule.schedule.cron) || c).days }) }); } })),
-      mode === 'every' && h('div.row', 'Every', h('input.input.st-number', { type: 'number', min: 1, value: every[1], 'aria-label': 'Every', oninput: e => { every[1] = String(Math.max(1, Math.round(Number(e.target.value) || 1))); put({ every: every[1] + every[2] }); } }), h('select.input', { 'aria-label': 'Unit', onchange: e => { every[2] = e.target.value; put({ every: every[1] + every[2] }); } }, units.map(([u, name]) => h('option', { value: u, selected: u === every[2] }, name))), 'after the last time'),
+      mode === 'every' && h('div.row.ru-wrap', 'Every', length('Every', s.every, every => put({ every })), 'after the last time'),
       mode === 'cron' && h('div.field', h('input.input.mono', { type: 'text', value: s.cron || '', 'aria-label': 'Crontab line', spellcheck: false, placeholder: '0 9 * * 1-5', oninput: e => put({ cron: e.target.value }) }), h('span.field-help', 'Minute, hour, day of the month, month, day of the week. */15 is every fifteen, 1-5 is Monday to Friday.')),
       h('span.field-help', 'In the time of the machine the daemon runs on. A time that passed while it was off is skipped.'));
   }
@@ -260,29 +285,34 @@ function editor(host, item) {
     view.remote && h('span.field-help', 'This page is open to other machines, so a rule that runs a program or calls a webhook can only be written in config.yaml.')];
   }
 
-  async function store_() {
-    const r = sent(), all = rulesNow();
-    r.name = (rule.name || '').trim() || suggested(all);
-    if (all.some((x, i) => i !== at && x.name === r.name)) { app.ui.toast('There is a rule with that name already', { kind: 'err' }); name.focus(); return; }
-    if (outside(r) && !(saved && outside(saved.rule)) && !await app.ui.confirm({ title: 'Let this rule work outside matterbox?', text: 'From now on it ' + r.actions.filter(a => action(a.type).outside).map(a => (a.type === 'exec' ? 'runs ' + a.command[0] + ' on this machine' : 'sends the message to ' + a.url)).join(' and ') + ', each time it fits.', ok: 'Save the rule' })) return;
-    if (!await save(at < 0 ? [...all, r] : all.map((x, i) => (i === at ? r : x)))) return;
-    drafts.delete(item);
+  let isSaving = false;
+  async function store() {
+    if (isSaving) return;
+    isSaving = true;
+    try { await keep(); } finally { isSaving = false; }
+  }
+  async function keep() {
+    const r = sent(), others = rulesNow().filter(x => !saved || !same(x, saved.rule));
+    r.name = (rule.name || '').trim() || suggested(others);
+    if (others.some(x => x.name === r.name)) { app.ui.toast('There is a rule with that name already', { kind: 'err' }); name.focus(); return; }
+    if (outside(r) && !(saved && same(outsideOf(r), outsideOf(saved.rule))) && !await app.ui.confirm({ title: 'Let this rule work outside matterbox?', text: 'From now on it ' + outsideOf(r).map(a => (a.type === 'exec' ? 'runs ' + arr(a.command)[0] + ' on this machine' : 'sends the message to ' + a.url)).join(' and ') + ', each time it fits.', ok: 'Save the rule' })) return;
+    if (!await save(all => { if (!saved) return [...all, r]; const i = placeOf(all, saved.rule, at); return i < 0 ? null : all.map((x, j) => (j === i ? r : x)); })) return;
+    drafts.delete(key);
     app.ui.toast(r.name + (r.disabled ? ' is saved, and off' : view.daemon.running && !view.daemon.error ? ' works from now on' : ' is saved'), { kind: 'ok' });
-    app.go(HOME);
+    if (!isGone) app.go(HOME);
   }
   const suggested = all => { const base = action((rule.actions[0] || {}).type || 'rule').name.toLowerCase(); let n = 1, s = base; while (all.some(x => x.name === s)) s = base + ' ' + ++n; return s; };
-  const leave = () => { drafts.delete(item); app.go(HOME); };
+  const leave = () => { drafts.delete(key); app.go(HOME); };
   const name = h('input.input.ru-name', { type: 'text', value: rule.name || '', placeholder: 'Name of the rule', 'aria-label': 'Name of the rule', autocomplete: 'off', oninput: e => { rule.name = e.target.value; changed(); } });
   host.replaceChildren(h('button.btn.link.gd-back', { type: 'button', onclick: () => app.go(HOME) }, icon('arrow-left'), 'All rules'), h('div.ru-edit',
     h('div.ru-form', name, section('When', '', when), section('Only when', 'all of these are true', paint => conditions(rule.match, paint, false)), section('Then', 'in this order', actions),
       section('How often', '', limits), section('After that', '', paint => h('label.st-check', toggle('Skip the rules below', !!rule.stop, on => { if (on) rule.stop = true; else delete rule.stop; paint(); changed(); }), h('span', 'Skip the rules below this one', h('small', 'For a rule that settles it'))))),
     h('aside.ru-side', h('div.ru-aside', h('h3', 'In words'), words, state, past))),
-  h('footer.gd-foot', h('span.spacer'), h('button.btn', { type: 'button', onclick: leave }, saved ? 'Undo the changes' : 'Cancel'), h('button.btn.primary', { type: 'button', onclick: store_ }, 'Save')));
-  const isEdited = drafts.has(item);
+  h('footer.gd-foot', h('span.spacer'), h('button.btn', { type: 'button', onclick: leave }, saved ? 'Undo the changes' : 'Cancel'), h('button.btn.primary', { type: 'button', onclick: store }, 'Save')));
   paintAll();
-  if (!isEdited && saved) drafts.delete(item);
+  if (!isEdited && saved) drafts.delete(key);
   if (!saved && !rule.name) name.focus();
-  return { dispose() { isGone = true; } };
+  return { draw() {}, dispose() { isGone = true; } };
 }
 
 // ruleFrom opens the editor with a rule for messages like this one: the same person, the same place.

@@ -33,16 +33,17 @@ export function configPages({ redraw, make }) {
 
   // ---- the sidebar: combined channels and local teams
   function groupCard(path, all, i, fields) {
-    const g = all[i], change = more => save(path, all.map((x, j) => (j === i ? { ...x, ...more } : x)));
+    const g = all[i], change = more => save(path, now => (now || []).map((x, j) => (j === i ? { ...x, ...more } : x)));
     const rename = h('input.input.st-gname', { type: 'text', value: g.name, 'aria-label': 'Name', autocomplete: 'off', onchange: () => {
       const name = rename.value.trim();
       if (!name || all.some((x, j) => j !== i && x.name === name)) { app.ui.toast(name ? 'There is one with that name already' : 'It needs a name', { kind: 'err' }); rename.value = g.name; return; }
       change({ name });
     } });
     return h('div.st-group', h('div.row', rename, h('button.btn.ghost.sq', { type: 'button', title: 'Delete', 'aria-label': 'Delete ' + g.name, onclick: async () => {
-      if (!await put({ [path]: all.filter((_, j) => j !== i) })) return;
+      let gone = g;
+      if (!await put({ [path]: now => { gone = now[i]; return now.filter((_, j) => j !== i); } })) return;
       redraw(path);
-      app.ui.toast(g.name + ' is gone from the sidebar', { action: { label: 'Undo', run: () => save(path, all) } });
+      app.ui.toast(gone.name + ' is gone from the sidebar', { action: { label: 'Undo', run: () => save(path, now => [...(now || []).slice(0, i), gone, ...(now || []).slice(i)]) } });
     } }, icon('trash-2'))), fields(g, change));
   }
   const field = (label, help, node) => h('div.field', h('span.field-label', label), node, help && h('span.field-help', help));
@@ -52,7 +53,7 @@ export function configPages({ redraw, make }) {
   const groups = (path, word, empty, fields, blank) => {
     const all = config.get(path) || [];
     return h('div.st-groups', all.map((_, i) => groupCard(path, all, i, fields)), !all.length && h('p.st-none', empty),
-      h('div', h('button.btn', { type: 'button', onclick: () => save(path, [...all, { name: fresh(all, word), ...blank }]) }, icon('plus'), 'New ' + word.toLowerCase())));
+      h('div', h('button.btn', { type: 'button', onclick: () => save(path, now => [...(now || []), { name: fresh(now || [], word), ...blank }]) }, icon('plus'), 'New ' + word.toLowerCase())));
   };
   const sidebar = () => [
     { path: 'combined_channels', ...block('Combined channels', 'Several conversations read as one', 'Good for the direct messages of bots, or the channels of one project. It is on top of your direct messages; an answer goes to the conversation the message came from', () =>
@@ -75,10 +76,10 @@ export function configPages({ redraw, make }) {
     path: 'listen.quiet_hours', name: 'Quiet hours', desc: 'Nothing is sent in these hours. The messages wait in the feed', section: 'When', isChanged: () => config.isChanged('listen.quiet_hours'), reset: () => save('listen.quiet_hours', null), change: () => {},
     render() {
       const [from = '', until = ''] = (config.get('listen.quiet_hours') || '').split('-');
-      const time = (value, label) => h('input.input.st-time', { type: 'time', tabindex: -1, value, 'aria-label': label, onchange: both });
+      const time = (value, label) => h('input.input.st-time', { type: 'time', value, 'aria-label': label, onchange: both });
       const a = time(from, 'From'), b = time(until, 'Until');
       function both() { if (a.value && b.value) save('listen.quiet_hours', a.value + '-' + b.value); else if (!a.value && !b.value) save('listen.quiet_hours', ''); }
-      return h('span.st-val', from ? '' : h('button.btn.ghost', { type: 'button', tabindex: -1, onclick: () => save('listen.quiet_hours', '22:00-08:00') }, 'At night'), a, 'to', b, from && h('button.btn.ghost.sq', { type: 'button', tabindex: -1, title: 'No quiet hours', 'aria-label': 'No quiet hours', onclick: () => save('listen.quiet_hours', '') }, icon('x')));
+      return h('span.st-val', from ? '' : h('button.btn.ghost', { type: 'button', onclick: () => save('listen.quiet_hours', '22:00-08:00') }, 'At night'), a, 'to', b, from && h('button.btn.ghost.sq', { type: 'button', title: 'No quiet hours', 'aria-label': 'No quiet hours', onclick: () => save('listen.quiet_hours', '') }, icon('x')));
     },
   };
   const ownRules = () => config.view.rules > 0;

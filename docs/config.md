@@ -397,7 +397,7 @@ gitlab:
 | `jira.projects` | *(empty)* | Project keys whose **bare** ids (`ABC-123`) open the panel. Empty means only full `/browse/KEY` links are detected — so look-alikes like `UTF-8` never trigger. |
 | `jira.story_points_field` | *(empty)* | Pin the story-points custom field (`customfield_10016`). Empty auto-detects it from the instance's field metadata; set this only if auto-detection picks the wrong field. |
 | `gitlab.base_url` | *(empty)* | Instance root, also used to recognise `/-/merge_requests/N` links for this host. |
-| `gitlab.token` | *(empty)* | Personal or project access token. Empty falls back to `GITLAB_TOKEN`, then to an existing `glab auth login` for this host — from `~/.config/glab-cli/config.yml`, or, when glab stored it in the OS keyring (its default since 1.6x, `use_keyring: "true"` in that file), by asking `glab auth status` for it. So a working `glab` setup needs no secret here either way. |
+| `gitlab.token` | *(empty)* | Personal or project access token. `GITLAB_TOKEN` overrides it. With neither, matterbox uses an existing `glab auth login` for this host — from `~/.config/glab-cli/config.yml`, or, when glab stored it in the OS keyring (its default since 1.6x, `use_keyring: "true"` in that file), by asking `glab auth status` for it. So a working `glab` setup needs no secret here either way. |
 
 The panel itself lists the merge request's whole conversation under the
 description — every discussion on it, newest state first-hand from the forge:
@@ -534,7 +534,7 @@ PATH.
 |---|---|
 | `MATTERBOX_CONFIG_DIR` | Use this directory for config, token, cache and stats. Named verbatim. |
 | `JIRA_API_TOKEN` | Overrides `jira.api_token`. |
-| `GITLAB_TOKEN` | Used when `gitlab.token` is empty (before the `glab` fallback). |
+| `GITLAB_TOKEN` | Overrides `gitlab.token`, and goes before the `glab` login. |
 | `GIPHY_API_KEY` | Overrides `giphy.api_key`. |
 | `NO_COLOR` | Disables code-block colour regardless of `code_theme`. |
 | `MATTERBOX_POSTHOG_KEY` | Project key telemetry reports to, overriding the compiled-in one. For working on telemetry against your own PostHog project; consent is still required. |

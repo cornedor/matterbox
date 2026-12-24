@@ -39,6 +39,28 @@ func TestUpdateKeepsTheFileOnAnError(t *testing.T) {
 	}
 }
 
+func TestARuleDropsWhatItTookOver(t *testing.T) {
+	t.Setenv(DirEnv, t.TempDir())
+	p, err := Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const file = "rules:\n  - &r\n    name: a\n    disabled: true\n    actions: [{type: log}]\n  - <<: *r\n    name: b\n"
+	if err := os.WriteFile(p, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Update(func(c *Config) error { c.Rules[1].Disabled = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Rules[0].Disabled || c.Rules[1].Disabled || c.Rules[1].Name != "b" || len(c.Rules[1].Actions) != 1 {
+		t.Errorf("%+v", c.Rules)
+	}
+}
+
 func TestARuleMovesWithItsComment(t *testing.T) {
 	t.Setenv(DirEnv, t.TempDir())
 	p, err := Path()

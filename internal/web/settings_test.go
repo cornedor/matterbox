@@ -112,6 +112,11 @@ func TestSavedSecretStaysWithItsAddress(t *testing.T) {
 	t.Setenv("GITLAB_TOKEN", "from-the-environment")
 	c.refused("PATCH", "/config", anyMap{"gitlab.base_url": "https://elsewhere.example"}, http.StatusBadRequest, "GITLAB_TOKEN")
 	c.refused("PATCH", "/config", anyMap{"gitlab.base_url": ""}, http.StatusBadRequest, "GITLAB_TOKEN")
+	// The variable goes before a typed token, so that one doesn't open the way.
+	c.refused("POST", "/connections/gitlab/test", anyMap{"gitlab.base_url": "https://elsewhere.example", "gitlab.token": "x"}, http.StatusBadRequest, "GITLAB_TOKEN")
+	c.srv.opt.Remote = true
+	t.Setenv("JIRA_API_TOKEN", "from-the-environment")
+	c.refused("PATCH", "/config", anyMap{"jira.base_url": "https://other.example", "jira.api_token": "x"}, http.StatusBadRequest, "JIRA_API_TOKEN")
 }
 
 func TestConnections(t *testing.T) {

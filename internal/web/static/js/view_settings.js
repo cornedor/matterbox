@@ -7,7 +7,7 @@ import { lookPreview } from './look_preview.js';
 import bus from './lib/bus.js';
 import { app, outsideSide } from './ctx.js';
 import { config } from './settings/config.js';
-import { settingRows } from './settings/rows.js';
+import { keepFocus, settingRows } from './settings/rows.js';
 import { appPages } from './settings/app_pages.js';
 import { configPages } from './settings/config_pages.js';
 import { keyRows } from './settings/keys_page.js';
@@ -40,9 +40,10 @@ export function mountSettings({ page: id, item }, host, bar) {
     keys: () => [web.singleKeys('Everywhere'), ...actions()],
   };
 
+  const select = i => { if (sel !== i) { sel = i; mark(false); } };
   function rowOf(o, i) {
     const reset = o.isChanged && o.isChanged() && h('button.btn.ghost.sq.st-reset', { type: 'button', tabindex: -1, title: 'Back to the default', 'aria-label': 'Back to the default', onclick: o.reset }, icon('undo-2'));
-    return h('div.st-row' + (o.wide ? '.wide' : '') + (i === sel ? '.sel' : ''), { onclick: () => { if (sel !== i) { sel = i; mark(false); } } }, h('div.st-name', o.name, reset, o.desc && h('div.st-desc', o.desc)), o.render());
+    return h('div.st-row' + (o.wide ? '.wide' : '') + (i === sel ? '.sel' : ''), { onclick: () => select(i), onfocusin: () => select(i) }, h('div.st-name', o.name, reset, o.desc && h('div.st-desc', o.desc)), o.render());
   }
   function sections(list, from = 0) {
     const nodes = [];
@@ -57,7 +58,17 @@ export function mountSettings({ page: id, item }, host, bar) {
   }
   // The preview stays in the page through a draw: taking it out would lose the place it was scrolled to.
   const live = h('div.st-live', preview.el || ''), body = h('div.st-page');
+  // A draw waits for the pointer to come up: a field that is left saves and draws, and the button under the pointer
+  // has to be there for its click.
+  let isDown = false, waiting = [];
+  el.addEventListener('pointerdown', e => { isDown = e.target.tagName !== 'SELECT'; }); // its list takes the pointer away
+  const up = () => setTimeout(() => { isDown = false; const all = waiting; waiting = []; for (const fn of all) fn(); });
+  for (const ev of ['pointerup', 'pointercancel']) window.addEventListener(ev, up);
   function draw() {
+    if (isDown) { waiting.push(draw); return; }
+    keepFocus(box, paint);
+  }
+  function paint() {
     if (isGone) return;
     const top = host.scrollTop;
     rows = [];
@@ -89,14 +100,13 @@ export function mountSettings({ page: id, item }, host, bar) {
   }
   // redraw draws one row again, and keeps the focus in it.
   function redraw(path) {
+    if (isDown) { waiting.push(() => redraw(path)); return; }
     const i = rows.findIndex(r => r.o.path === path), old = rows[i];
     if (!old || isGone) { draw(); return; }
-    const list = () => [...old.el.querySelectorAll('input, select, textarea, button')], at = list().indexOf(document.activeElement);
     old.o = listOf[PAGES.find(p => !MOUNT[p.id] && listOf[p.id]().some(o => o.path === path)).id]().find(o => o.path === path);
-    const next = rowOf(old.o, i);
-    old.el.replaceWith(next);
+    const next = rowOf(old.o, i), had = old.el.contains(document.activeElement);
+    if (had) keepFocus(old.el.parentNode, () => old.el.replaceWith(next)); else old.el.replaceWith(next);
     old.el = next;
-    if (at >= 0 && list()[at]) list()[at].focus({ preventScroll: true });
   }
 
   function mark(scroll) { rows.forEach((r, i) => r.el.classList.toggle('sel', i === sel)); if (scroll && rows[sel]) rows[sel].el.scrollIntoView({ block: 'nearest' }); }
@@ -126,5 +136,5 @@ export function mountSettings({ page: id, item }, host, bar) {
   config.load().then(() => { if (page.isConfig) draw(); }, e => {
     if (page.isConfig && !isGone) box.replaceChildren(h('div.empty', h('h2', 'config.yaml could not be read'), h('p', e.message), h('button.btn', { type: 'button', onclick: () => app.go(location.pathname, { isFresh: true }) }, 'Try again')));
   });
-  return { title: page.name + ' · Settings', focus: () => box.focus(), dispose: () => { isGone = true; stop(); k.dispose(); preview.dispose(); if (part) part.dispose(); } };
+  return { title: page.name + ' · Settings', focus: () => box.focus(), dispose: () => { isGone = true; stop(); for (const ev of ['pointerup', 'pointercancel']) window.removeEventListener(ev, up); k.dispose(); preview.dispose(); if (part) part.dispose(); } };
 }

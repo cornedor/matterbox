@@ -2,6 +2,8 @@ package web
 
 import (
 	"cmp"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -39,7 +41,7 @@ const (
 	// Each thread a `following` condition asks about is a request to the server.
 	historyFollowing = 60
 	historyShown     = 25
-	mask             = "••••••••"
+	mask             = "••••••••" // stands for a saved key, with a sign of which one behind it
 )
 
 type ruleView struct {
@@ -134,6 +136,16 @@ func isSecretHeader(name, value string) bool {
 	return slices.ContainsFunc([]string{"auth", "token", "key", "secret", "cookie", "password", "signature"}, func(w string) bool { return strings.Contains(name, w) })
 }
 
+var maskKey = []byte(rand.Text())
+
+// masked stands for a key on the page. Two keys look different, or one rule
+// could get the key of another that calls the same address.
+func masked(value string) string {
+	m := hmac.New(sha256.New, maskKey)
+	m.Write([]byte(value))
+	return mask + " " + hex.EncodeToString(m.Sum(nil)[:4])
+}
+
 // maskRule hides the keys in the headers of webhooks.
 func maskRule(r config.RuleConfig) config.RuleConfig {
 	r.Actions = slices.Clone(r.Actions)
@@ -141,7 +153,7 @@ func maskRule(r config.RuleConfig) config.RuleConfig {
 		headers := map[string]string{}
 		for name, value := range a.Headers {
 			if isSecretHeader(name, value) {
-				value = mask
+				value = masked(value)
 			}
 			headers[name] = value
 		}
@@ -158,12 +170,12 @@ func unmask(r *config.RuleConfig, saved []config.RuleConfig) error {
 	for _, a := range r.Actions {
 	header:
 		for name, value := range a.Headers {
-			if value != mask {
+			if !strings.HasPrefix(value, mask) {
 				continue
 			}
 			for _, old := range saved {
 				for _, o := range old.Actions {
-					if o.URL == a.URL && o.Headers[name] != "" {
+					if o.URL == a.URL && o.Headers[name] != "" && masked(o.Headers[name]) == value {
 						a.Headers[name] = o.Headers[name]
 						continue header
 					}

@@ -197,7 +197,7 @@ func (s *Server) change(in map[string]any) func(*config.Config) error {
 			return err
 		}
 		for path, sec := range secrets {
-			if _, typed := in[path]; typed || sec.at == "" {
+			if sec.at == "" {
 				continue
 			}
 			from, to := cmp.Or(textAt(before, sec.at), sec.usual), cmp.Or(textAt(after, sec.at), sec.usual)
@@ -205,11 +205,13 @@ func (s *Server) change(in map[string]any) func(*config.Config) error {
 				continue
 			}
 			// The first address for a variable is fine, but not from another machine.
+			// A token that is typed doesn't help: the variable goes before it.
 			if name := envSet(sec.env); name != "" && (from != "" || s.opt.Remote) {
 				return badRequest("The token in " + name + " goes with the address in config.yaml. Change them there")
 			}
+			_, typed := in[path]
 			switch {
-			case textAt(after, path) == "":
+			case typed, textAt(after, path) == "":
 			case to == "": // disconnected: the token goes too, or it would be there for the next address
 				if err := cfg.Set(path, nil); err != nil {
 					return err

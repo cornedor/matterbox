@@ -3,7 +3,6 @@ import { h } from '../lib/dom.js';
 import { icon } from '../lib/icons.js';
 import { keys, kbd, fromConfig, toConfig, keyOf } from '../lib/keys.js';
 import { app } from '../ctx.js';
-import { config } from './config.js';
 import { put } from './rows.js';
 
 // Actions the browser does itself, or that have no counterpart here.
@@ -47,12 +46,10 @@ function press(name) {
 }
 
 export function keyRows({ redraw, make }) {
-  const own = () => ({ ...(config.get('keybindings.bindings') || {}) });
   async function set(a, specs) {
-    const all = own();
-    if (specs === null) delete all[a.id]; else all[a.id] = specs;
+    const change = now => { const all = { ...now }; if (specs === null) delete all[a.id]; else all[a.id] = specs; return all; };
     // The server tells about a key that another action has already.
-    if (await put({ 'keybindings.bindings': all })) redraw('key.' + a.id);
+    if (await put({ 'keybindings.bindings': change })) redraw('key.' + a.id);
   }
   const action = a => {
     const now = () => keys.actions().find(x => x.id === a.id) || a;
@@ -61,8 +58,8 @@ export function keyRows({ redraw, make }) {
       path: 'key.' + a.id, name: a.desc, desc: a.id.replaceAll('_', ' ') === a.desc ? '' : a.id.replaceAll('_', ' '), words: a.id + ' ' + a.keys.join(' '), section: groupOf(a.id), isChanged: () => now().changed, reset: () => set(a, null), change: add,
       render() {
         const list = now().keys;
-        return h('span.st-val.st-keys', list.map(k => h('span.st-key', h('kbd', kbd(fromConfig(k))), h('button', { type: 'button', tabindex: -1, title: 'Remove', 'aria-label': 'Remove ' + k, onclick: () => set(a, list.filter(x => x !== k)) }, icon('x')))),
-          !list.length && h('span.faint', 'none'), h('button.btn.ghost.sq', { type: 'button', tabindex: -1, title: 'Add a key', 'aria-label': 'Add a key for ' + a.desc, onclick: add }, icon('plus')));
+        return h('span.st-val.st-keys', list.map(k => h('span.st-key', h('kbd', kbd(fromConfig(k))), h('button', { type: 'button', title: 'Remove', 'aria-label': 'Remove ' + k, onclick: () => set(a, list.filter(x => x !== k)) }, icon('x')))),
+          !list.length && h('span.faint', 'none'), h('button.btn.ghost.sq', { type: 'button', title: 'Add a key', 'aria-label': 'Add a key for ' + a.desc, onclick: add }, icon('plus')));
       },
     };
   };

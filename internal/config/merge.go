@@ -164,6 +164,34 @@ func expandAliases(n *yaml.Node) {
 		expandAliases(n.Content[i])
 	}
 	n.Anchor = ""
+	if n.Kind == yaml.MappingNode {
+		inlineMerges(n)
+	}
+}
+
+// inlineMerges writes out what a mapping takes over with <<, so that a key of
+// it can be dropped. Its own keys go first, then the earliest of a list.
+func inlineMerges(n *yaml.Node) {
+	var own, merged []*yaml.Node
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		switch {
+		case k.Tag != "!!merge":
+			own = append(own, k, v)
+		case v.Kind == yaml.SequenceNode:
+			for _, m := range v.Content {
+				merged = append(merged, m.Content...)
+			}
+		default:
+			merged = append(merged, v.Content...)
+		}
+	}
+	n.Content = own
+	for i := 0; i+1 < len(merged); i += 2 {
+		if mappingIndex(n, merged[i].Value) < 0 {
+			n.Content = append(n.Content, clone(merged[i]), clone(merged[i+1]))
+		}
+	}
 }
 
 func clone(n *yaml.Node) *yaml.Node {

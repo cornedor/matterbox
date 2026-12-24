@@ -100,8 +100,8 @@ document.addEventListener('keydown', e => {
   if (e.isComposing) return;
   const k = keyOf(e);
   if (!k) return;
-  // Tab walks the bars as usual; only the page itself gives it a meaning.
-  if (k.endsWith('Tab') && e.target.closest && e.target.closest('#top, #viewbar, .modal, #panel header, .pane-head')) { if (!scopes.some(s => s.layer > 2)) return; }
+  // Tab walks the bars and the settings as usual; only the other pages give it a meaning.
+  if (k.endsWith('Tab') && e.target.closest && e.target.closest('#top, #viewbar, .modal, #panel header, .pane-head, .st-frame')) { if (!scopes.some(s => s.layer > 2)) return; }
   const b = find(k, inField(e.target));
   if (!b) return;
   // Enter and space on a focused button or link press it.

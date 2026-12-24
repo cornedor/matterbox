@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"matterbox/internal/config"
@@ -46,7 +47,7 @@ func TestRuleSecretsAndRemote(t *testing.T) {
 	saveRules(t, hook)
 	v := call[rulesView](c, "GET", "/rules", nil)
 	headers := func(r anyMap) anyMap { return r["actions"].([]any)[0].(anyMap)["headers"].(anyMap) }
-	if h := headers(v.Rules[0].Rule); h["Authorization"] != mask || h["X-Api-Key"] != "$KEY" || h["X-Kind"] != "chat" {
+	if h := headers(v.Rules[0].Rule); !strings.HasPrefix(h["Authorization"].(string), mask) || h["X-Api-Key"] != "$KEY" || h["X-Kind"] != "chat" {
 		t.Errorf("headers: %v", h)
 	}
 	rule := v.Rules[0].Rule
@@ -67,6 +68,27 @@ func TestRuleSecretsAndRemote(t *testing.T) {
 	rule["disabled"] = true
 	v = call[rulesView](c, "PUT", "/rules", anyMap{"was": v.Was, "rules": []any{logRule, rule}}) // moved and turned off: fine
 	c.refused("PUT", "/rules", anyMap{"was": v.Was, "rules": []any{anyMap{"name": "sh", "match": anyMap{}, "actions": []anyMap{{"type": "exec", "command": []string{"id"}}}}}}, http.StatusForbidden, "--remote")
+}
+
+func TestRulesKeepTheirOwnKeys(t *testing.T) {
+	c := newClient(t)
+	hook := func(name, key string) config.RuleConfig {
+		return config.RuleConfig{Name: name, Actions: []config.RuleActionConfig{{Type: "webhook", URL: "https://hooks.example/a", Headers: map[string]string{"Authorization": key}}}}
+	}
+	saveRules(t, hook("a", "KEY-A"), hook("b", "KEY-B"))
+	c.srv.opt.Remote = true
+	v := call[rulesView](c, "GET", "/rules", nil)
+	v.Rules[0].Rule["disabled"] = true
+	call[rulesView](c, "PUT", "/rules", anyMap{"was": v.Was, "rules": []any{v.Rules[1].Rule, v.Rules[0].Rule}})
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"KEY-B", "KEY-A"} {
+		if got := cfg.Rules[i].Actions[0].Headers["Authorization"]; got != want {
+			t.Errorf("rule %s has %s", cfg.Rules[i].Name, got)
+		}
+	}
 }
 
 func TestRulesAreTriedWithoutRunning(t *testing.T) {
