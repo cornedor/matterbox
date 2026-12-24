@@ -14,6 +14,14 @@ const link = (url, ...kids) => (safe(url) ? h('a', { href: url, target: '_blank'
 const button = (url, label) => (safe(url) ? h('a.btn', { href: url, target: '_blank', rel: 'noopener noreferrer' }, icon('external-link'), label) : h('span.btn', { 'aria-disabled': 'true', disabled: true }, icon('external-link'), label));
 const steps = (...lines) => h('ol.gd-do', lines.filter(Boolean).map(l => h('li', l)));
 const isHere = url => /^https?:\/\/(localhost|127\.|\[::1\])/i.test(web(url));
+// glabCard tells that the sign-in of glab is enough, for the address that is filled in. That can come from a message, so
+// only a plain host goes into the command.
+function glabCard(g) {
+  const url = web(g.value('gitlab.base_url') || ''), host = URL.canParse(url) ? new URL(url).host : '', isIn = config.secret('gitlab.token').from === 'glab' && url === web(config.get('gitlab.base_url') || '');
+  if (isIn) return h('div.gd-glab.on', icon('circle-check'), h('div', h('b', 'You are signed in with glab'), h('p', 'matterbox uses that, so there is no token to make or paste. After a new sign-in with glab, restart matterbox. A token you paste below goes first.')));
+  return h('div.gd-glab', icon('code'), h('div', h('b', 'You use glab? That works'), h('p', 'matterbox takes the sign-in of glab, the command line tool of GitLab, on the machine where matterbox runs. ' + (config.secret('gitlab.token').set ? 'The token you have now goes first; without it glab is used.' : 'Leave the token empty and try the connection.')),
+    h('p', 'Not signed in there yet? Run this and choose ', h('b', 'Token'), ' when it asks how. A sign-in through the browser doesn’t work here.'), command('glab auth login' + (/^[\w.-]+(:\d+)?$/.test(host) ? ' --hostname ' + host : ''))));
+}
 const note = (sign, ...kids) => h('p.gd-note', icon(sign), h('span', ...kids));
 
 // The ways to run a model. All of them speak the API of OpenAI.
@@ -63,11 +71,13 @@ const SERVICES = [
       return [
         { title: 'Where is your GitLab?', isDone: () => !!g.value('gitlab.base_url'), body: [
           g.text('gitlab.base_url', 'Address', { placeholder: 'https://gitlab.com', url: true }), g.suggest('gitlab', 'gitlab.base_url', 'In your messages'), g.help('Only the first part of the address, without a group or project.')] },
-        { title: 'Make a token', isDone: () => g.has('gitlab.token'), body: [
+        { title: 'Sign in', isDone: () => g.has('gitlab.token') || g.isOK(), body: [
+          g.live(() => glabCard(g)),
+          h('div.gd-or', 'Or make a token for matterbox'),
           h('div.field', h('span.field-label', 'What should matterbox be able to do?'), g.live(() => segments('Scope', [['api', 'Read, comment, approve and merge'], ['read_api', 'Only read']], scope, v => { scope = v; g.paint(); }))),
           steps('Open the page with your tokens. The name and the scope are filled in.', 'Pick how long it may last and create the token.', 'Copy it and paste it here. GitLab shows it only once.'),
           g.live(() => button(page(), page() ? 'Your tokens at GitLab' : 'Fill in the address first')),
-          g.secret('gitlab.token', 'Token'), g.help('Signed in with glab on this machine? Then you can leave this empty: matterbox uses that.')] },
+          g.secret('gitlab.token', 'Token')] },
         { title: 'Try it', isDone: () => g.isOK(), body: [g.check()] },
       ];
     },
@@ -204,7 +214,7 @@ function guideFor(service) {
     secret(path, label, isInLive = false) {
       const s = config.secret(path), input = h('input.input.mono', { name: path, type: 'password', autocomplete: 'new-password', spellcheck: false, value: form[path] || '', placeholder: s.set && !s.from ? 'Saved. Paste another to replace it' : 'Paste it here', oninput: e => g.set(path, e.target.value.trim()) });
       const eye = h('button.btn.ghost.sq', { type: 'button', title: 'Show or hide', 'aria-label': 'Show or hide what you typed', onclick: () => { input.type = input.type === 'password' ? 'text' : 'password'; } }, icon('eye'));
-      const from = s.set && s.from && note('circle-check', 'There is one already, from ', h('b', s.from), '.', !/^[A-Z_]+$/.test(s.from) ? ' One you paste here goes first.' : ' That one always goes first, so change it there.');
+      const from = s.set && s.from && s.from !== 'glab' && note('circle-check', 'There is one already, from ', h('b', s.from), '.', !/^[A-Z_]+$/.test(s.from) ? ' One you paste here goes first.' : ' That one always goes first, so change it there.');
       const field = h('label.field', h('span.field-label', label), h('span.gd-secret', input, eye));
       return isInLive ? h('div', from, field) : [from, field];
     },

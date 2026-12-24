@@ -163,11 +163,14 @@ func (s *Server) testGitLab(ctx context.Context, cfg *config.Config) (testView, 
 		return testView{}, err
 	}
 	if !f.Enabled() {
-		return testView{Hint: "GitLab needs an address and a token. Signed in with glab on this machine? Then its token is used."}, errors.New("not complete yet")
+		return testView{Hint: "GitLab needs an address and a token. With glab signed in to this address you can leave the token empty."}, errors.New("not complete yet")
 	}
 	v := testView{Hint: "Check that the token was copied whole, hasn't expired, and has the read_api or api scope."}
 	who, err := f.(whoami).Whoami(ctx)
 	if err != nil {
+		if toolToken("gitlab.token", cfg) != "" && cfg.GitLab.Token == "" && envSet(secrets["gitlab.token"].env) == "" {
+			v.Hint = "This is the token of glab. Sign in again with glab auth login and choose Token: a sign-in through the browser doesn't work here."
+		}
 		var se *forge.StatusErr
 		if errors.As(err, &se) && se.Code == http.StatusNotFound {
 			v.Hint = "There is no GitLab at this address. Use only the first part, as in https://gitlab.com."

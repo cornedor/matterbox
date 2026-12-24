@@ -3,11 +3,16 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"matterbox/internal/config"
 	"matterbox/internal/demo"
+	"matterbox/internal/forge"
+	"matterbox/internal/forge/gitlab"
 )
 
 type anyMap = map[string]any
@@ -156,6 +161,31 @@ func TestConnections(t *testing.T) {
 		t.Errorf("a test saved what was typed: %v", err)
 	}
 	c.refused("POST", "/connections/nope/test", nil, http.StatusNotFound, "no such")
+}
+
+func TestGlabSignInIsEnough(t *testing.T) {
+	c := newClient(t)
+	no := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	defer no.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte("hosts:\n  \""+strings.TrimPrefix(no.URL, "http://")+"\":\n    token: from-glab\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GLAB_CONFIG_DIR", dir)
+	t.Setenv("GITLAB_TOKEN", "")
+	v := call[configView](c, "PATCH", "/config", anyMap{"gitlab.base_url": no.URL, "gitlab.token": nil})
+	if s := v.Secrets["gitlab.token"]; !s.Set || s.From != "glab" {
+		t.Errorf("%+v", s)
+	}
+	c.srv.opt.Connect = func(cfg *config.Config) Services {
+		return Services{Forges: []forge.Provider{gitlab.New(gitlab.Config{BaseURL: cfg.GitLab.BaseURL, Token: "from-glab"})}}
+	}
+	if v := call[testView](c, "POST", "/connections/gitlab/test", nil); v.OK || !strings.Contains(v.Hint, "glab auth login") {
+		t.Errorf("a sign-in of glab that is refused: %+v", v)
+	}
+	if v := call[testView](c, "POST", "/connections/gitlab/test", anyMap{"gitlab.token": "typed"}); v.OK || strings.Contains(v.Hint, "glab") {
+		t.Errorf("a typed token that is refused: %+v", v)
+	}
 }
 
 func TestSuggestReadsTheMessages(t *testing.T) {

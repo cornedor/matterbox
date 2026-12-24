@@ -170,7 +170,8 @@ GitLab are found in the messages you have.
 
 A saved token is never shown again. It belongs to the address it was saved with: with another
 address the page asks for the token of that one. A token from a variable or from `glab` or `gh` is
-used and named, not copied.
+used and named, not copied. So with `glab auth login` done for your GitLab, the address is all you
+fill in; choose Token when `glab` asks how, a sign-in through its browser page doesn't work here.
 
 ### Your phone
 
