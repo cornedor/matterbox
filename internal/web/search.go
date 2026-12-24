@@ -166,11 +166,16 @@ type feedEntry struct {
 	Unread    int        `json:"unread"`
 	Context   []postView `json:"context"`
 	Posts     []postView `json:"posts"`
+	// Roots are the messages that Posts answer, as far as they are not in it.
+	Roots []postView `json:"roots,omitempty"`
+	// First is the first unread message, which Posts lacks when there are many.
+	First string `json:"first"`
 }
 
 type unreadChannel struct {
-	state          channelState
-	context, posts []*model.Post
+	state                 channelState
+	context, posts, roots []*model.Post
+	first                 string
 }
 
 func (u unreadChannel) lastActivity() int64 {
@@ -182,22 +187,26 @@ func (u unreadChannel) lastActivity() int64 {
 
 func (s *Server) getFeed(r *http.Request) (any, error) {
 	ctx := r.Context()
-	entries := s.unreadMessages(ctx, r.URL.Query().Get("muted") != "")
+	q := r.URL.Query()
+	entries := s.unreadMessages(ctx, q.Get("muted") != "", q["channel"]...)
 	out := make([]feedEntry, 0, len(entries))
 	for _, u := range entries {
 		out = append(out, feedEntry{
 			ChannelID: u.state.ID, Path: s.hub.path(u.state.ID), Mention: u.state.Mentions > 0, Muted: u.state.Muted, Unread: u.state.Unread,
-			Context: s.views(ctx, u.context), Posts: s.views(ctx, u.posts),
+			Context: s.views(ctx, u.context), Posts: s.views(ctx, u.posts), Roots: s.views(ctx, u.roots), First: u.first,
 		})
 	}
 	return out, nil
 }
 
 // unreadMessages collects what is new in every unread channel: mentions first,
-// then the latest activity, muted channels last.
-func (s *Server) unreadMessages(ctx context.Context, withMuted bool) []unreadChannel {
-	// The server's read boundary, which other clients move too.
-	if members, err := s.client.ChannelMembers(ctx, s.hub.self().Id); err == nil {
+// then the latest activity, muted channels last. With only, just those channels.
+func (s *Server) unreadMessages(ctx context.Context, withMuted bool, only ...string) []unreadChannel {
+	ids := s.hub.unreadChannels(withMuted)
+	if len(only) > 0 {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(only, id) })
+	} else if members, err := s.client.ChannelMembers(ctx, s.hub.self().Id); err == nil {
+		// The server's read boundary, which other clients move too.
 		s.hub.mu.Lock()
 		for i := range members {
 			if mb := s.hub.members[members[i].ChannelId]; mb != nil {
@@ -206,7 +215,6 @@ func (s *Server) unreadMessages(ctx context.Context, withMuted bool) []unreadCha
 		}
 		s.hub.mu.Unlock()
 	}
-	ids := s.hub.unreadChannels(withMuted)
 	found := make([]*unreadChannel, len(ids))
 	var g errgroup.Group
 	g.SetLimit(upstreamCalls)
@@ -275,13 +283,63 @@ func (s *Server) unreadIn(ctx context.Context, id string) (unreadChannel, error)
 	if u.state.Unread > 0 {
 		limit = min(limit, u.state.Unread)
 	}
-	u.posts = posts[max(len(posts)-limit, 0):]
+	u.posts = lastFromOthers(posts, s.hub.self().Id, limit)
+	if len(u.posts) == 0 {
+		return u, nil
+	}
+	u.first = u.posts[0].Id
+	if at > 0 {
+		u.first = lastFromOthers(posts, s.hub.self().Id, len(posts))[0].Id
+	}
+	u.roots = s.answered(ctx, pl, u.posts)
 	if s.store != nil {
 		if u.context, err = s.store.BeforeInChannel(id, u.posts[0].CreateAt, feedContext, false); err != nil {
 			s.log.Warn("load feed context", "channel", id, "error", err)
 		}
 	}
 	return u, nil
+}
+
+// lastFromOthers is the end of posts, with at most limit messages that aren't
+// mine. My own in between stay, for the others may answer them.
+func lastFromOthers(posts []*model.Post, me string, limit int) []*model.Post {
+	from := len(posts)
+	for i := len(posts) - 1; i >= 0 && limit > 0; i-- {
+		if posts[i].UserId != me {
+			from = i
+			limit--
+		}
+	}
+	return posts[from:]
+}
+
+// answered finds the messages that posts answer and that aren't among them:
+// Mattermost sends most along, and the cache may have the others.
+func (s *Server) answered(ctx context.Context, pl *model.PostList, posts []*model.Post) []*model.Post {
+	seen := map[string]bool{"": true}
+	for _, p := range posts {
+		seen[p.Id] = true
+	}
+	var out []*model.Post
+	for _, p := range posts {
+		if seen[p.RootId] {
+			continue
+		}
+		seen[p.RootId] = true
+		root := pl.Posts[p.RootId]
+		if root == nil && s.store != nil {
+			root, _ = s.store.Post(p.RootId)
+		}
+		if root == nil {
+			var err error
+			if root, err = s.client.Post(ctx, p.RootId); err != nil {
+				s.log.Warn("load the message that was answered", "post", p.RootId, "error", err)
+				continue
+			}
+		}
+		out = append(out, root)
+	}
+	return out
 }
 
 type statRow struct {

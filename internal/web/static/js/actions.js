@@ -110,12 +110,13 @@ export const ACTIONS = [
 ];
 const labelOf = (a, p) => (typeof a.label === 'function' ? a.label(p) : a.label);
 export const allowed = (a, p) => !!p && isReal(p) && (!p.folded || !!a.fold) && (!a.when || a.when(p));
-export const run = (a, p, at) => Promise.resolve().then(() => a.run(p, at)).catch(app.ui.errToast);
+// own is what a list of messages does itself for some actions, by their id.
+export const run = (a, p, at, own = {}) => Promise.resolve().then(() => (own[a.id] || a.run)(p, at)).catch(app.ui.errToast);
 
 // postMenu is the right-click menu of a post.
-export function postMenu(p, at) {
+export function postMenu(p, at, own) {
   return ACTIONS.filter(a => !a.hidden && allowed(a, p)).flatMap(a => {
-    const it = { label: labelOf(a, p), hint: a.id ? kbd(keys.first(a.id)) : '', run: () => run(a, p, at) };
+    const it = { label: labelOf(a, p), hint: a.id ? kbd(keys.first(a.id)) : '', run: () => run(a, p, at, own) };
     return a.danger ? ['-', it] : [it];
   });
 }
@@ -125,7 +126,7 @@ export function bindActions(scope, current, opts = {}) {
     if (!a.id || (opts.skip && opts.skip.includes(a.id))) continue;
     scope.act(a.id, () => {
       const p = current();
-      if (allowed(a, p)) run(a, p, opts.element && opts.element());
+      if (allowed(a, p)) run(a, p, opts.element && opts.element(), opts.own);
       else if (p && p.folded) app.openThread(p);
       else if (p && a.when && isReal(p)) app.ui.toast(a.when === isMine ? 'That is not your message' : 'Nothing here to ' + labelOf(a, p).toLowerCase());
     }, { group: 'Message', bar: opts.bar === false ? '' : () => (allowed(a, current()) ? a.bar : ''), when: () => (!opts.when || opts.when()) && !!current() });

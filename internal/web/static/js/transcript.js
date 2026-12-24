@@ -12,20 +12,21 @@ import { store } from './store.js';
 import { app } from './ctx.js';
 import { insist } from './lib/insist.js';
 import { message, folded } from './message.js';
-import { ACTIONS, allowed, run, postMenu, labelOf } from './actions.js';
+import { ACTIONS, allowed, postMenu } from './actions.js';
+import { clip, postTools } from './post_tools.js';
 
 // SIDE is how many rows there are on both sides of the place read, on top of what fits on the screen at ROW_MIN pixels each.
 const SIDE = 60, ROW_MIN = 20;
 // ROW is about how high a row is. A conversation opens with a screen of them, and has the rest a moment later.
 const ROW = 36;
 const NEAR = 700, BOTTOM = 40, FLASH_MS = 1600, SETTLE_MS = 500, SETTLES = 5, MAX_DEPTH = 6;
-const TOOLS = ['react', 'reply_in_thread', 'edit_post'];
 
 export class Transcript {
   constructor(list, { thread = false, onSeen } = {}) {
-    Object.assign(this, { list, thread, onSeen, cursor: '', top: 0, rows: new Map(), expanded: new Set(), folded: new Set(), stuck: true, newFrom: 0, roots: new Map(), tools: null, folds: new Map(), held: null, isBrief: true, isShifting: false, span: null, above: false, below: false, sent: 0, moved: 0, pushes: 0, isHeld: false });
+    Object.assign(this, { list, thread, onSeen, cursor: '', top: 0, rows: new Map(), expanded: new Set(), folded: new Set(), stuck: true, newFrom: 0, roots: new Map(), folds: new Map(), held: null, isBrief: true, isShifting: false, span: null, above: false, below: false, sent: 0, moved: 0, pushes: 0, isHeld: false });
     this.inner = h('div.tr-in');
-    this.el = h('div.tr', { tabindex: -1, role: 'log', 'aria-label': thread ? 'Thread' : 'Messages', onscroll: () => this.onScroll(), onclick: e => this.onClick(e), oncontextmenu: e => this.onMenu(e), onpointerover: e => this.onHover(e), ondblclick: e => this.onDouble(e) }, this.inner);
+    this.el = h('div.tr', { tabindex: -1, role: 'log', 'aria-label': thread ? 'Thread' : 'Messages', onscroll: () => this.onScroll(), onclick: e => this.onClick(e), oncontextmenu: e => this.onMenu(e), ondblclick: e => this.onDouble(e) }, this.inner);
+    this.tools = postTools(this.el, e => this.under(e));
     for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) this.el.addEventListener(type, () => { this.moved = performance.now(); }, { passive: true });
     // The scrollbar says when it is taken and when it is let go, nothing in between.
     const hold = on => () => { this.isHeld = on; }, drop = hold(false);
@@ -227,26 +228,9 @@ export class Transcript {
     while (at) { const next = at.nextSibling; at.remove(); at = next; }
     if (hadFocus && !this.inner.contains(document.activeElement)) this.el.focus({ preventScroll: true });
   }
-  // clip folds messages longer than the config's collapse_long_messages. All are measured before any changes.
+  // clip folds the long ones.
   clip(fresh) {
-    const max = store.settings.collapse_lines;
-    if (!max || !fresh.length) return;
-    const line = parseFloat(getComputedStyle(this.el).lineHeight) || 20, tall = [];
-    let pad = -1; // of a bubble
-    for (const [p, el] of fresh) {
-      const b = el.querySelector('.msg-body');
-      if (!b || this.expanded.has(p.id)) continue;
-      if (pad < 0) { const cs = getComputedStyle(b); pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom); }
-      const lines = (b.scrollHeight - pad) / line;
-      if (lines > max + 1 || this.folded.has(p.id)) tall.push([p, el, b, Math.round(lines)]);
-    }
-    for (const [p, el, b, lines] of tall) {
-      const shown = store.settings.collapse_preview || max;
-      b.classList.add('clipped');
-      b.style.maxHeight = shown * line + pad + 'px';
-      b.after(h('button.msg-more', { type: 'button', tabindex: -1, onclick: () => this.fold(p.id) }, icon('chevron-down'), 'Show all ' + lines + ' lines'));
-      el.classList.add('is-clipped');
-    }
+    clip(this.el, fresh, { isOpen: p => this.expanded.has(p.id), isFolded: p => this.folded.has(p.id), onFold: p => this.fold(p.id) });
   }
   fold(id) {
     const row = this.rows.get(id);
@@ -341,7 +325,9 @@ export class Transcript {
     this.cursor = row.p.id;
     this.stuck = false;
     this.mark();
-    row.el.scrollIntoView({ block: 'center' });
+    // One of the last goes with the end, which then counts as read.
+    const e = this.el, isLast = !this.below && !this.list.moreAfter && e.getBoundingClientRect().top + e.clientHeight * .1 < row.el.getBoundingClientRect().top - (e.scrollHeight - e.scrollTop - e.clientHeight);
+    if (isLast) { this.stuck = true; this.toBottom(); } else row.el.scrollIntoView({ block: 'center' });
     row.el.classList.add('flash');
     setTimeout(() => row.el.classList.remove('flash'), FLASH_MS);
   }
@@ -395,12 +381,13 @@ export class Transcript {
 
   // ---- the mouse
   postAt(e) { const el = e.target.closest && e.target.closest('.msg'); return el && this.inner.contains(el) ? this.post(el.dataset.id) : null; }
+  under(e) { const post = this.postAt(e), el = post && this.element(post.id); return el ? { post, el } : null; }
   onClick(e) {
     const p = this.postAt(e);
     if (!p || String(window.getSelection())) return;
     this.cursor = p.id;
     this.mark();
-    if (e.pointerType === 'touch') this.showTools(p);
+    if (e.pointerType === 'touch') this.tools.show(this.under(e));
   }
   onDouble(e) {
     const p = this.postAt(e);
@@ -413,26 +400,5 @@ export class Transcript {
     this.cursor = p.id;
     this.mark();
     ctxMenu(postMenu(p, this.element(p.id)), e.clientX, e.clientY);
-  }
-  // The toolbar is one element that moves to the row under the pointer, or the row last touched.
-  onHover(e) {
-    if (e.pointerType !== 'touch') this.showTools(this.postAt(e));
-  }
-  showTools(p) {
-    const row = p && this.element(p.id);
-    if (!row || (this.tools && this.tools.post === p && this.tools.isConnected)) return;
-    if (this.tools) this.tools.remove();
-    this.tools = this.toolbar(p);
-    if (this.tools) row.append(this.tools);
-  }
-  toolbar(p) {
-    const list = ACTIONS.filter(a => TOOLS.includes(a.id) && allowed(a, p));
-    if (!list.length) return null;
-    const quick = (store.settings.reactions || []).slice(0, 3);
-    const bar = h('div.msg-tools', { role: 'toolbar' }, quick.map(name => app.quickReaction(p, name)),
-      list.map(a => h('button.btn.ghost.sq', { type: 'button', tabindex: -1, title: labelOf(a, p), onclick: e => run(a, p, e.currentTarget) }, icon(a.icon))),
-      h('button.btn.ghost.sq', { type: 'button', tabindex: -1, title: 'More', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); ctxMenu(postMenu(p, this.element(p.id)), r.left, r.bottom + 2); } }, icon('ellipsis')));
-    bar.post = p;
-    return bar;
   }
 }

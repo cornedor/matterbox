@@ -1,4 +1,4 @@
-// The pages that list messages from everywhere: the feed of unread ones, saved ones, and the statistics.
+// The pages that list messages from everywhere: saved ones, and the statistics. The feed has a file of its own.
 import { h, debounce } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import { keys, kbd } from './lib/keys.js';
@@ -14,9 +14,6 @@ import { splitPost } from './stage.js';
 import { PostList } from './posts.js';
 import { message, snippet } from './message.js';
 import { bindActions } from './actions.js';
-import { readAll } from './commands.js';
-
-const REFRESH_MS = 1200;
 
 // cursorList moves a cursor over rows ({el, post?, …}); the views below share it.
 export function cursorList(host) {
@@ -37,13 +34,14 @@ export function cursorList(host) {
     pick(el) { const i = st.rows.findIndex(r => r.el === el || r.el.contains(el)); if (i >= 0) { st.at = i; mark(false); } },
   };
 }
-export function bindList(k, cur, open, group) {
+// page is what the page keys do, a few rows further by default.
+export function bindList(k, cur, open, group, { page = d => cur.move(d * 8) } = {}) {
   const o = { group };
   k.act('down', () => cur.move(1), o).act('up', () => cur.move(-1), o).act('top', () => cur.first(), o).act('bottom', () => cur.last(), o);
-  k.act('page_down', () => cur.move(8), o).act('page_up', () => cur.move(-8), o);
+  k.act('page_down', () => page(1), o).act('page_up', () => page(-1), o);
   k.act('open_thread', () => cur.row && open(cur.row), { group, bar: 'open', desc: 'open' });
 }
-const head = (title, ...tools) => [h('div.vb-title', title), h('span.spacer'), ...tools.filter(Boolean)];
+export const head = (title, ...tools) => [h('div.vb-title', title), h('span.spacer'), ...tools.filter(Boolean)];
 
 // follow keeps found messages current: the store gives reactions, edits and what is saved or deleted to every list that has
 // the message. onChange gets the messages that changed.
@@ -61,62 +59,6 @@ export function followRows() {
   let rows = [];
   const f = follow(posts => { for (const p of posts) for (const r of rows) if (r.post.id === p.id) r.update(p); });
   return { set(next) { rows = next; f.set(rows.map(r => r.post)); }, dispose: f.dispose };
-}
-
-export function mountFeed(_, host, bar) {
-  const k = keys.scope('feed', { when: outsideSide }), box = h('div.page.feed', { tabindex: -1 }), cur = cursorList(host);
-  let groups = [], isMutedShown = prefs.get('feed.muted', store.settings.feed_show_muted ? 'on' : 'off') === 'on', isGone = false;
-  host.replaceChildren(box);
-  app.showMuted = isMutedShown;
-
-  async function load() {
-    try { groups = await api.get('/feed' + (isMutedShown ? '?muted=1' : '')); } catch (e) { app.ui.errToast(e); return; }
-    if (isGone) return;
-    live.set(groups.flatMap(g => [...(g.context || []), ...g.posts]));
-    paint();
-  }
-  const live = follow(posts => {
-    const now = new Map(posts.map(p => [p.id, p])), swap = l => (l || []).map(p => now.get(p.id) || p);
-    groups = groups.map(g => ({ ...g, context: swap(g.context), posts: swap(g.posts) }));
-    paint();
-  });
-  function paint() {
-    const rows = [];
-    const card = g => {
-      const c = store.channel(g.channel_id);
-      const post = (p, isOld) => { const el = message(p, { plain: true }); if (isOld) el.classList.add('old'); else rows.push({ el, post: p, group: g }); return el; };
-      return h('section.feed-card' + (g.mention ? '.hot' : ''), h('header', h('button.feed-name', { type: 'button', onclick: () => openChannel(g.channel_id).catch(app.ui.errToast) }, c && channelIcon(c), g.path),
-        h('span.nav-badge' + (g.mention ? '.hot' : ''), String(g.unread)), g.muted && icon('bell-off'), h('span.spacer'), h('button.btn.ghost', { type: 'button', onclick: () => read(g) }, icon('check'), 'Mark read')),
-      (g.context || []).map(p => post(p, true)), g.context && g.context.length > 0 && h('div.tr-line.new', h('span', 'New')), g.posts.map(p => post(p, false)));
-    };
-    box.replaceChildren(...(groups.length ? groups.map(card) : [h('div.empty.done', icon('check-check'), h('h2', 'You are all caught up'), h('p', 'New messages from every channel and conversation show up here.'))]));
-    cur.set(rows, (a, b) => a.post.id === b.post.id);
-    paintBar();
-  }
-  function paintBar() {
-    const n = groups.reduce((s, g) => s + g.unread, 0);
-    bar.replaceChildren(...head(['Feed', n > 0 && h('span.dim', ' ' + plural(n, 'unread message') + ' in ' + plural(groups.length, 'channel'))],
-      h('button.btn.ghost' + (isMutedShown ? '.on' : ''), { type: 'button', 'aria-pressed': String(isMutedShown), title: 'Muted channels (' + kbd(keys.first('feed_toggle_muted')) + ')', onclick: toggleMuted }, icon('bell-off'), 'Muted'),
-      store.settings.summary && h('button.btn.ghost', { type: 'button', disabled: !n, onclick: () => app.commands.run('summarize.feed') }, icon('sparkles'), 'Summarize'),
-      h('button.btn', { type: 'button', disabled: !n, onclick: all }, icon('check-check'), 'Mark all read')));
-  }
-  async function read(g) {
-    try { await api.post('/channels/' + encodeURIComponent(g.channel_id) + '/view'); } catch (e) { app.ui.errToast(e); return; }
-    groups = groups.filter(x => x.channel_id !== g.channel_id);
-    paint();
-  }
-  const all = () => readAll().then(load).catch(app.ui.errToast);
-  function toggleMuted() { isMutedShown = app.showMuted = !isMutedShown; prefs.set('feed.muted', isMutedShown ? 'on' : 'off'); load(); }
-
-  bindList(k, cur, r => openPost(r.post), 'Feed');
-  k.act('mark_read', () => cur.row && read(cur.row.group), { group: 'Feed', bar: 'mark read' }).act('feed_mark_all_read', all, { group: 'Feed', bar: 'all read' });
-  k.act('feed_toggle_muted', toggleMuted, { group: 'Feed' }).act('feed_reply', () => cur.row && app.reply(cur.row.post), { group: 'Feed', bar: 'reply' }).act('refresh', load, { group: 'Feed', hidden: true });
-  bindActions(k, () => cur.row && cur.row.post, { skip: ['open_thread', 'reply_in_thread', 'react'], bar: false, element: () => cur.row && cur.row.el });
-  box.onclick = e => cur.pick(e.target);
-  const later = debounce(load, REFRESH_MS), offs = ['post', 'post_deleted', 'channel', 'resync'].map(ev => bus.on(ev, later));
-  paintBar();
-  load();
-  return { title: 'Feed', focus: () => box.focus(), post: () => cur.row && cur.row.post, dispose() { isGone = true; live.dispose(); k.dispose(); for (const off of offs) off(); } };
 }
 
 // hitRow is a message found somewhere else than where it is shown.

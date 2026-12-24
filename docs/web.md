@@ -40,6 +40,22 @@ matterbox web --addr 0.0.0.0:8485 --remote --cert host.pem --key host.key --host
 | `--no-open` | off | print the URL, don't open the browser |
 | `--demo` | off | the made-up company |
 
+## The feed
+
+Everything unread on one page, a card per conversation: what is for you first, then the channels.
+
+- A click anywhere on a message opens it in its conversation; `enter` does so for the one under the
+  cursor. Going back brings you to the same place in the feed.
+- `R` answers a message in its thread and `i` writes in the conversation, both without leaving the
+  feed. A conversation you wrote in is read; its card stays until you press "Done".
+- `m` marks a conversation as read and `A` marks all of them. "Undo" or `ctrl+z` takes that back for
+  ten seconds.
+- `pgdown` and `pgup` go to the next and previous conversation, `j` and `k` to the next and previous
+  message. `M` shows muted channels too.
+
+A long card starts with its last messages and those that mention you. New messages never move what
+you are reading: a button at the top says so when something came in above it.
+
 ## The welcome tour
 
 The first time you open the page a small window shows what is there: the feed, search, the box of
