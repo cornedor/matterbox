@@ -18,8 +18,6 @@ import (
 // than a call.
 const downloadTimeout = 90 * time.Second
 
-var errNotLookedUp = errors.New("not looked up yet")
-
 // Attachment is a file of an issue.
 type Attachment struct {
 	ID       string `json:"id"`
@@ -46,7 +44,9 @@ func (c *Client) OpenMedia(ctx context.Context, key, mediaID string) (name strin
 		names[a.ID] = a.Filename
 		ids = append(ids, a.ID)
 	}
-	id, err := c.findMedia(ctx, key, ids, mediaID)
+	lookup, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	id, err := c.mediaIDs.Find(lookup, c.getter(media.NoRedirect(c.http)), ids, mediaID)
 	if err != nil {
 		return "", nil, fmt.Errorf("%s: %w", key, err)
 	}
@@ -59,27 +59,6 @@ func (c *Client) OpenMedia(ctx context.Context, key, mediaID string) (name strin
 		return "", nil, statusError(resp.StatusCode, "attachment "+id, nil)
 	}
 	return names[id], resp.Body, nil
-}
-
-// findMedia is the attachment of issue key that is the file mediaID.
-func (c *Client) findMedia(ctx context.Context, key string, attachmentIDs []string, mediaID string) (string, error) {
-	known := func(context.Context, string) (*http.Response, error) { return nil, errNotLookedUp }
-	if id, err := c.mediaIDs.Find(ctx, known, attachmentIDs, mediaID); err == nil {
-		return id, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
-	defer cancel()
-	// One lookup at a time for an issue: the page asks for all its pictures at
-	// once, and the first lookup answers the others.
-	v, _ := c.mediaTurns.LoadOrStore(key, make(chan struct{}, 1))
-	turn := v.(chan struct{})
-	select {
-	case turn <- struct{}{}:
-		defer func() { <-turn }()
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	return c.mediaIDs.Find(ctx, c.getter(media.NoRedirect(c.http)), attachmentIDs, mediaID)
 }
 
 // getter does signed GETs on the site with h. Its errors leave the address out:

@@ -75,8 +75,7 @@ type Client struct {
 	priorities []Option
 	myself     *User
 
-	mediaIDs   media.IDs
-	mediaTurns sync.Map // by issue key, see findMedia
+	mediaIDs media.IDs
 }
 
 // New builds a Client from cfg. The returned client is always non-nil; call

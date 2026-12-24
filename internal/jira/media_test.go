@@ -1,7 +1,6 @@
 package jira
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/cornedor/adf/media"
 )
@@ -85,35 +83,17 @@ func TestOpenMediaLooksEachAttachmentUpOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 6 {
 		wg.Go(func() {
-			if _, err := c.findMedia(t.Context(), "ABC-1", []string{"1", "2"}, mediaA); err != nil {
+			_, body, err := c.OpenMedia(t.Context(), "ABC-1", mediaA)
+			if err != nil {
 				t.Error(err)
+				return
 			}
+			_ = body.Close()
 		})
 	}
 	wg.Wait()
-	if n := lookups.Load(); n != 2 {
-		t.Errorf("%d lookups for 2 attachments", n)
-	}
-}
-
-// What is known needs no turn, and a waiting picture stops with its reader.
-func TestOpenMediaBesideASlowLookup(t *testing.T) {
-	c, _, _ := mediaSite(t)
-	if _, err := c.findMedia(t.Context(), "ABC-1", []string{"1"}, mediaA); err != nil {
-		t.Fatal(err)
-	}
-	v, _ := c.mediaTurns.Load("ABC-1")
-	v.(chan struct{}) <- struct{}{} // a lookup that never ends
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	if _, err := c.findMedia(ctx, "ABC-1", []string{"1", "2"}, mediaB); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("a picture that waits: %v", err)
-	}
-	if _, err := c.findMedia(t.Context(), "ABC-1", []string{"1", "2"}, mediaA); err != nil {
-		t.Errorf("a known picture: %v", err)
-	}
-	if _, err := c.findMedia(t.Context(), "ABC-2", []string{"2"}, mediaB); err != nil {
-		t.Errorf("a picture of another issue: %v", err)
+	if n := lookups.Load(); n != 2+6 { // and a download for each
+		t.Errorf("%d requests for 2 attachments and 6 downloads", n)
 	}
 }
 
