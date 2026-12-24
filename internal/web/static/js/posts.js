@@ -133,9 +133,11 @@ export class PostList {
     // My own message comes back over the socket before the request that sent it returns: it replaces the copy shown meanwhile.
     const sent = this.posts.find(x => x.pending && x.user_id === p.user_id && (x.root_id || '') === (p.root_id || ''));
     if (sent && !p.pending) this.posts = this.posts.filter(x => x !== sent);
-    if (this.posts.length > KEEP && !this.scrolledUp) { this.posts = this.posts.slice(-TRIM_TO); this.moreBefore = true; }
+    if (!this.scrolledUp) this.trim();
     this.merge([p]);
   }
+  // trim lets go of what was scrolled back to; it comes from the server again.
+  trim() { if (!this.rootId && !this.moreAfter && this.posts.length > KEEP) { this.posts = this.posts.slice(-TRIM_TO); this.moreBefore = true; } }
   countReply(p) {
     const root = this.find(p.root_id);
     if (root && !this.find(p.id) && !p.pending) this.swap({ ...root, replies: (root.replies || 0) + 1 });

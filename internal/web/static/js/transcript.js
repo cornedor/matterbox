@@ -1,5 +1,6 @@
 // A scrolling list of posts with a cursor: the channel's, or a thread's as a tree. It keeps its place when posts come in
-// above, follows new ones at the bottom, and loads older and newer pages when the scroll nears them.
+// above, follows new ones at the bottom, and loads older and newer pages when the scroll nears them. Only the rows around
+// what is read are in the page: a day of scrolling back is thousands of messages, and the browser lays out all it has.
 import { h, frame } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import { ctxMenu } from './lib/ctxmenu.js';
@@ -12,12 +13,16 @@ import { app } from './ctx.js';
 import { message, folded } from './message.js';
 import { ACTIONS, allowed, run, postMenu, labelOf } from './actions.js';
 
+// SIDE is how many rows there are on both sides of the place read, on top of what fits on the screen at ROW_MIN pixels each.
+const SIDE = 60, ROW_MIN = 20;
+// ROW is about how high a row is. A conversation opens with a screen of them, and has the rest a moment later.
+const ROW = 36;
 const NEAR = 700, BOTTOM = 40, FLASH_MS = 1600, MAX_DEPTH = 6;
 const TOOLS = ['react', 'reply_in_thread', 'edit_post'];
 
 export class Transcript {
   constructor(list, { thread = false, onSeen } = {}) {
-    Object.assign(this, { list, thread, onSeen, cursor: '', top: 0, rows: new Map(), expanded: new Set(), folded: new Set(), stuck: true, newFrom: 0, roots: new Map(), tools: null, folds: new Map(), held: null });
+    Object.assign(this, { list, thread, onSeen, cursor: '', top: 0, rows: new Map(), expanded: new Set(), folded: new Set(), stuck: true, newFrom: 0, roots: new Map(), tools: null, folds: new Map(), held: null, isBrief: true, isShifting: false, span: null, above: false, below: false });
     this.inner = h('div.tr-in');
     this.el = h('div.tr', { tabindex: -1, role: 'log', 'aria-label': thread ? 'Thread' : 'Messages', onscroll: () => this.onScroll(), onclick: e => this.onClick(e), oncontextmenu: e => this.onMenu(e), onpointerover: e => this.onHover(e), ondblclick: e => this.onDouble(e) }, this.inner);
     this.paint = frame(() => this.render());
@@ -31,6 +36,7 @@ export class Transcript {
   dispose() {
     this.list.watched = null;
     this.list.scrolledUp = false;
+    this.list.trim();
     this.resize.disconnect();
     this.offMetrics();
     this.gone = true;
@@ -41,9 +47,10 @@ export class Transcript {
   entries() { return this.thread ? this.replies() : this.messages(); }
   messages() {
     const isFolding = look.get('replies') === 'fold', out = [];
-    let before = null, isNewShown = false;
+    let before = null, isNewShown = false, today = 0;
     for (const p of this.list.posts) {
-      const day = store.settings.date_separators && (!before || dayKey(before.create_at) !== dayKey(p.create_at));
+      const key = dayKey(p.create_at), day = store.settings.date_separators && key !== today;
+      today = key;
       const isNew = !isNewShown && this.newFrom > 0 && p.create_at > this.newFrom && p.user_id !== store.me && !p.pending;
       const folds = isFolding && p.root_id && !p.kind && !p.delete_at, last = out[out.length - 1];
       if (isNew) isNewShown = true;
@@ -95,29 +102,61 @@ export class Transcript {
     return stub;
   }
 
+  // window answers which entries get a row, [from, to): all of a short list, the last ones at the bottom, else those around
+  // the post `at`. Rows stay as they are until that post comes near an edge.
+  window(entries, at) {
+    if (this.isBrief && this.stuck && !at) return [Math.max(0, entries.length - Math.ceil(this.el.clientHeight / ROW)), entries.length];
+    const n = entries.length, side = SIDE + Math.ceil(this.el.clientHeight / ROW_MIN), old = this.span;
+    if (n <= side * 3) return [0, n];
+    const find = id => (id ? entries.findIndex(e => e.p.id === id || (!!e.fold && e.fold.some(p => p.id === id))) : -1);
+    const first = old ? find(old.first) : -1, last = old ? find(old.last) : -1;
+    if (!at) return [first >= 0 && n - first <= side * 3 ? first : n - side, n];
+    const i = find(at);
+    if (i < 0) return [n - side, n];
+    const isInside = first >= 0 && last >= first && last - first < side * 3 && (first === 0 || i - first > side / 2) && (last === n - 1 || last - i > side / 2);
+    if (isInside && !this.isShifting) return [first, last + 1];
+    const from = Math.max(0, i - side), to = Math.min(n, i + side);
+    // A selection keeps its rows for as long as it is there.
+    return this.isSelecting() && first >= 0 && last >= first ? [Math.min(first, from), Math.max(last + 1, to)] : [from, to];
+  }
+  isSelecting() { const s = window.getSelection(); return !!s && !s.isCollapsed && this.inner.contains(s.anchorNode); }
+
   render() {
     if (this.gone) return;
-    const keep = this.stuck ? null : this.held || this.anchor(), items = [], entries = this.entries(), used = new Set(), fresh = [];
-    let before = null;
+    const aim = this.wanted && this.list.find(this.wanted) ? this.wanted : '', keep = this.stuck || aim ? null : this.held || this.anchor(), items = [], entries = this.entries(), used = new Set(), fresh = [];
+    const [from, to] = this.window(entries, aim || (keep && keep.id));
+    let before = from ? entries[from - 1] : null;
     this.held = null;
+    this.span = to > from ? { first: entries[from].p.id, last: entries[to - 1].p.id } : null;
+    this.above = from > 0;
+    this.below = to < entries.length;
     this.folds.clear();
-    if (!this.thread) items.push(this.topLine());
-    for (const e of entries) {
+    if (this.above) items.push(this.line('more', 'before', 'Loading older messages…')); else if (!this.thread) items.push(this.topLine());
+    for (const e of entries.slice(from, to)) {
       if (e.day) items.push(this.line('day', dayKey(e.p.create_at), dayName(e.p.create_at)));
       if (e.isNew) items.push(this.line('new', 'new', 'New'));
       items.push(e.fold ? this.foldRow(e.fold, used) : this.row(e.p, this.options(e, before), used, fresh));
       before = e;
     }
-    if (this.list.moreAfter) items.push(this.line('more', 'after', 'Loading newer messages…'));
+    if (this.below || this.list.moreAfter) items.push(this.line('more', 'after', 'Loading newer messages…'));
     if (!entries.length && this.list.loaded) items.push(h('div.tr-empty', icon('message-circle'), h('p', 'No messages here yet. Say something!')));
     this.place(items);
     for (const k of this.rows.keys()) if (!used.has(k) && !k.startsWith('line:')) this.rows.delete(k);
     this.clip(fresh);
     if (this.folds.has(this.cursor)) this.cursor = this.folds.get(this.cursor).p.id;
     this.mark();
-    if (keep) this.restore(keep); else this.toBottom();
-    if (this.wanted) this.goTo(this.wanted);
-    this.onScroll();
+    if (aim) { this.goTo(aim); this.wanted = ''; } else if (keep) this.restore(keep); else this.toBottom();
+    if (this.isBrief && entries.length) this.fill();
+    this.onScroll(true);
+  }
+  // fill ends the brief start: at once when the screen has room left, else when the first rows are painted.
+  fill() {
+    const isFull = !this.above || this.inner.offsetHeight > this.el.clientHeight;
+    if (isFull && this.isFilling) return;
+    const rest = () => { this.isBrief = false; if (this.above) this.render(); };
+    if (!isFull) { rest(); return; }
+    this.isFilling = true;
+    requestAnimationFrame(() => setTimeout(() => { if (this.isBrief && !this.gone) rest(); }));
   }
   topLine() {
     if (this.list.moreBefore) return this.line('more', 'before', this.list.loaded ? 'Loading older messages…' : 'Loading…');
@@ -198,28 +237,41 @@ export class Transcript {
 
   // ---- scrolling
   get atBottom() { const e = this.el; return e.scrollHeight - e.scrollTop - e.clientHeight < BOTTOM; }
+  // bottom goes to the last message that is loaded.
+  bottom() { if (this.below) { this.stuck = true; this.render(); } else this.toBottom(); }
   toBottom() { this.el.scrollTop = this.el.scrollHeight; this.top = this.el.scrollTop; }
-  onScroll() {
+  onScroll(isDrawn = false) {
     if (this.gone) return;
     // Only going up is scrolling away from the bottom. This event comes a moment after the scroll, and by then a picture may
     // have loaded, or the field below may have grown.
     if (this.stuck && (this.height !== this.el.clientHeight || this.el.scrollTop >= this.top)) { this.height = this.el.clientHeight; this.toBottom(); }
     this.top = this.el.scrollTop;
-    this.stuck = this.atBottom && !this.list.moreAfter;
+    this.stuck = this.atBottom && !this.below && !this.list.moreAfter;
     this.list.scrolledUp = !this.stuck;
     if (this.stuck !== this.told && this.onStick) { this.told = this.stuck; this.onStick(this.stuck); }
     if (this.stuck && this.onSeen) this.onSeen();
-    if (this.thread || !this.list.loaded) return;
-    if (this.el.scrollTop < NEAR && this.list.moreBefore) this.list.older().catch(app.ui.errToast);
-    if (this.list.moreAfter && this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < NEAR) this.list.newer().catch(app.ui.errToast);
-  }
-  anchor() {
-    const top = this.el.getBoundingClientRect().top;
-    for (const el of this.inner.children) {
-      const r = el.getBoundingClientRect();
-      if (el.dataset.id && r.bottom > top) return { id: el.dataset.id, offset: r.top - top };
+    const near = Math.max(NEAR, this.el.clientHeight), isTop = this.el.scrollTop < near, isEnd = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < near;
+    // The rows that come next are drawn at once: a frame later the scroll may be past them.
+    if ((isTop && this.above) || (isEnd && this.below)) {
+      if (!isDrawn) { this.isShifting = true; this.render(); this.isShifting = false; }
+      return;
     }
-    return null;
+    if (this.thread || !this.list.loaded) return;
+    if (isTop && this.list.moreBefore) this.list.older().catch(app.ui.errToast);
+    if (isEnd && this.list.moreAfter) this.list.newer().catch(app.ui.errToast);
+  }
+  // anchor is the row to keep in place: the first that starts on screen, for the one above it may get another height (it
+  // loses its name when what came before it turns out to be from the same person).
+  anchor() {
+    const { top, bottom } = this.el.getBoundingClientRect();
+    let cut = null;
+    for (const el of this.inner.children) {
+      if (!el.dataset.id) continue;
+      const r = el.getBoundingClientRect(), it = { id: el.dataset.id, offset: r.top - top };
+      if (r.top >= top) return r.top < bottom || !cut ? it : cut;
+      if (r.bottom > top) cut = it;
+    }
+    return cut;
   }
   restore({ id, offset }) {
     const row = this.at(id);
@@ -245,7 +297,12 @@ export class Transcript {
   }
   goTo(id) {
     const row = this.at(id);
-    if (!row || !row.el.isConnected) return;
+    if (!row || !row.el.isConnected) {
+      if (this.wanted === id || !this.list.find(id)) return;
+      this.wanted = id;
+      this.render(); // which comes back here
+      return;
+    }
     this.wanted = '';
     this.cursor = row.p.id;
     this.stuck = false;
@@ -259,7 +316,15 @@ export class Transcript {
   get current() { return this.post(this.cursor); }
   ids() { return this.entries().map(x => x.p.id); }
   mark() { for (const el of this.inner.querySelectorAll('.msg.sel')) el.classList.remove('sel'); const r = this.rows.get(this.cursor); if (r) r.el.classList.add('sel'); }
+  // draw makes sure a post that is loaded has a row.
+  draw(id) {
+    if (this.at(id) || !this.list.find(id)) return;
+    this.stuck = false;
+    this.held = { id, offset: this.el.clientHeight / 2 };
+    this.render();
+  }
   select(id, block = 'nearest') {
+    this.draw(id);
     this.cursor = id;
     this.mark();
     const r = this.rows.get(id);
@@ -270,7 +335,7 @@ export class Transcript {
     const ids = this.ids(), i = ids.indexOf(this.cursor);
     if (!ids.length) return;
     if (i < 0) { this.select(this.lastVisible(ids)); return; }
-    if (i + d >= ids.length) { this.toBottom(); return; }
+    if (i + d >= ids.length) { this.bottom(); return; }
     this.select(ids[Math.max(0, i + d)]);
   }
   lastVisible(ids) {
@@ -280,11 +345,11 @@ export class Transcript {
   page(d) {
     this.el.scrollBy({ top: d * this.el.clientHeight * 0.85 });
     const r = this.el.getBoundingClientRect();
-    const seen = this.ids().filter(id => { const b = this.rows.get(id).el.getBoundingClientRect(); return b.top >= r.top - 2 && b.bottom <= r.bottom + 2; });
+    const seen = this.ids().filter(id => { if (!this.rows.has(id)) return false; const b = this.rows.get(id).el.getBoundingClientRect(); return b.top >= r.top - 2 && b.bottom <= r.bottom + 2; });
     if (seen.length) { this.cursor = d < 0 ? seen[0] : seen[seen.length - 1]; this.mark(); }
   }
   first() { const ids = this.ids(); if (ids.length) { this.stuck = false; this.select(ids[0]); } }
-  end() { const ids = this.ids(); if (ids.length) this.select(ids[ids.length - 1]); this.toBottom(); }
+  end() { const ids = this.ids(); if (ids.length) this.select(ids[ids.length - 1]); this.bottom(); }
   previousOwn() {
     const ids = this.entries().filter(x => !x.fold).map(x => x.p), i = ids.findIndex(p => p.id === this.cursor);
     const mine = ids.slice(0, i < 0 ? undefined : i).reverse().find(p => p.user_id === store.me);

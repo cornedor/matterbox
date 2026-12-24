@@ -22,10 +22,12 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -402,19 +404,58 @@ func loadAssets(root fs.FS, edit func(p string, b []byte) []byte) map[string]*as
 		if edit != nil {
 			b = edit(p, b)
 		}
-		sum := sha256.Sum256(b)
-		a := &asset{plain: b, etag: `"` + hex.EncodeToString(sum[:8]) + `"`, ctype: assetTypes[path.Ext(p)]}
-		if strings.HasPrefix(a.ctype, "text/") || a.ctype == assetTypes[".svg"] {
-			var buf bytes.Buffer
-			zw := gzip.NewWriter(&buf)
-			_, _ = zw.Write(b)
-			_ = zw.Close()
-			a.gz = buf.Bytes()
-		}
-		files["/"+p] = a
+		files["/"+p] = newAsset(p, b)
 		return nil
 	})
 	return files
+}
+
+func newAsset(p string, b []byte) *asset {
+	sum := sha256.Sum256(b)
+	a := &asset{plain: b, etag: `"` + hex.EncodeToString(sum[:8]) + `"`, ctype: assetTypes[path.Ext(p)]}
+	if strings.HasPrefix(a.ctype, "text/") || a.ctype == assetTypes[".svg"] {
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		_, _ = zw.Write(b)
+		_ = zw.Close()
+		a.gz = buf.Bytes()
+	}
+	return a
+}
+
+// versionOf names this set of files.
+func versionOf(files map[string]*asset) string {
+	sum := sha256.New()
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		_, _ = io.WriteString(sum, p+files[p].etag)
+	}
+	return hex.EncodeToString(sum.Sum(nil)[:6])
+}
+
+var (
+	pageLinks = regexp.MustCompile(`(href|src)="(/(?:adf/)?(?:css|js)/)`)
+	jsImports = regexp.MustCompile(`(?m)^(?:import|export)[^'"\n]*['"](\.[^'"]+)['"]`)
+)
+
+// versioned is the page with the version in its links, and a link for every
+// module that app.js needs: without those the browser finds them one import
+// after the other, a round trip each.
+func versioned(files map[string]*asset, version string) []byte {
+	page := pageLinks.ReplaceAll(files["/index.html"].plain, []byte(`$1="/v/`+version+`$2`))
+	seen, queue := map[string]bool{"/js/app.js": true}, []string{"/js/app.js"}
+	var links strings.Builder
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		fmt.Fprintf(&links, "<link rel=\"modulepreload\" href=\"/v/%s%s\">\n", version, p)
+		for _, m := range jsImports.FindAllSubmatch(files[p].plain, -1) {
+			if next := path.Join(path.Dir(p), string(m[1])); files[next] != nil && !seen[next] {
+				seen[next] = true
+				queue = append(queue, next)
+			}
+		}
+	}
+	return bytes.Replace(page, []byte("</head>"), []byte(links.String()+"</head>"), 1)
 }
 
 // assets serves the frontend from memory: the request path is only a lookup
@@ -424,9 +465,12 @@ func loadAssets(root fs.FS, edit func(p string, b []byte) []byte) map[string]*as
 // adf is what draws Jira's documents, served under /adf/. Its stylesheets hold
 // general names (.md, .pill), so they are nested in .adf-doc, the box
 // js/lib/adf.js draws in, to leave the rest of the page alone.
+//
+// The page asks for its scripts and styles under /v/<version>/, which changes
+// with any of them: the browser keeps them and never has to ask again. They
+// name each other by relative paths, so the rest follows by itself.
 func assets(root, adf fs.FS) http.Handler {
 	files := loadAssets(root, nil)
-	files["/"] = files["/index.html"]
 	for p, a := range loadAssets(adf, func(p string, b []byte) []byte {
 		if path.Ext(p) == ".css" {
 			return slices.Concat([]byte(".adf-doc {\n"), b, []byte("}\n"))
@@ -435,8 +479,17 @@ func assets(root, adf fs.FS) http.Handler {
 	}) {
 		files["/adf"+p] = a
 	}
+	version := versionOf(files)
+	files["/"] = newAsset("/index.html", versioned(files, version))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a := files[r.URL.Path]
+		name, caching := r.URL.Path, "no-cache"
+		if v, rest, ok := strings.Cut(strings.TrimPrefix(name, "/v/"), "/"); ok && strings.HasPrefix(name, "/v/") {
+			name = "/" + rest
+			if v == version { // else a page from before an update, which gets the file of now
+				caching = "public, max-age=31536000, immutable"
+			}
+		}
+		a := files[name]
 		if a == nil && (path.Ext(r.URL.Path) == "" || strings.HasPrefix(r.URL.Path, "/c/") || strings.HasPrefix(r.URL.Path, "/l/")) {
 			a = files["/"]
 		}
@@ -445,7 +498,7 @@ func assets(root, adf fs.FS) http.Handler {
 			return
 		}
 		h := w.Header()
-		h.Set("Cache-Control", "no-cache")
+		h.Set("Cache-Control", caching)
 		h.Set("Content-Security-Policy", csp)
 		if a.ctype != "" {
 			h.Set("Content-Type", a.ctype)

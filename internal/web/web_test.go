@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -915,6 +916,44 @@ func TestPageAddresses(t *testing.T) {
 		if resp.StatusCode != want {
 			t.Errorf("%s: %d, want %d", path, resp.StatusCode, want)
 		}
+	}
+}
+
+// The page names its files with their version, so the browser can keep them, and
+// lists every module it will import.
+func TestPageFilesAreKept(t *testing.T) {
+	c := newClient(t)
+	get := func(path string) (string, string) {
+		t.Helper()
+		resp, err := http.Get(c.base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d %v", path, resp.StatusCode, err)
+		}
+		return string(b), resp.Header.Get("Cache-Control")
+	}
+	page, caching := get("/feed")
+	if caching != "no-cache" {
+		t.Errorf("the page itself is kept: %q", caching)
+	}
+	modules := regexp.MustCompile(`rel="modulepreload" href="([^"]+)"`).FindAllStringSubmatch(page, -1)
+	if len(modules) < 50 {
+		t.Errorf("only %d modules are listed", len(modules))
+	}
+	for _, m := range modules {
+		if _, caching := get(m[1]); !strings.Contains(caching, "immutable") {
+			t.Errorf("%s: %q", m[1], caching)
+		}
+	}
+	if m := regexp.MustCompile(`(?:href|src)="/(?:adf/)?(?:css|js)/[^"]*"`).FindString(page); m != "" {
+		t.Errorf("without a version: %s", m)
+	}
+	if _, caching := get("/v/before/js/app.js"); caching != "no-cache" {
+		t.Errorf("the file for a page from before an update: %q", caching)
 	}
 }
 

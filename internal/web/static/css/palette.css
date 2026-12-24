@@ -12,6 +12,7 @@
 .pal-hdr { padding: .571rem .714rem .143rem; font-size: .786rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--fg-3); }
 .pal-msg { padding: 1.143rem; text-align: center; color: var(--fg-3); } .pal-msg.err { color: var(--err); }
 .pal-row { display: flex; align-items: center; gap: var(--pad); padding: 0 .714rem; min-height: var(--row); border-radius: var(--radius); cursor: pointer; }
+.pal-row { content-visibility: auto; contain-intrinsic-size: auto var(--row); }
 .pal-row.sel { background: var(--accent-bg); }
 .pal-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pal-title mark { background: none; color: var(--accent); font-weight: 600; }

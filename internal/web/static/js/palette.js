@@ -128,9 +128,11 @@ export function openPalette(mode = 'goto', text = '', { onPick = null } = {}) {
     mark(true);
   }
   function mark(scroll) {
-    [...list.querySelectorAll('.pal-row')].forEach((el, i) => el.classList.toggle('sel', i === sel));
-    const on = list.querySelector('.sel');
-    if (on && scroll) on.scrollIntoView({ block: 'nearest' });
+    const on = list.querySelectorAll('.pal-row')[sel], was = list.querySelector('.pal-row.sel');
+    if (was && was !== on) was.classList.remove('sel');
+    if (on) on.classList.add('sel');
+    if (!scroll) return;
+    if (sel === 0) list.scrollTop = 0; else if (on) on.scrollIntoView({ block: 'nearest' }); // the top needs no measuring
   }
   function move(d) { if (rows.length) { sel = (sel + d + rows.length) % rows.length; mark(true); } }
   function take(i, isSplit = false) {

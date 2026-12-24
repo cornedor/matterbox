@@ -93,7 +93,7 @@ export function mountChannel({ id, post, reply, thread }, host, bar, pane) {
   tr.onStick = paintJump;
   function offerNew() {
     const p = firstNew(), el = p && tr.element(p.id);
-    if (!el || el.getBoundingClientRect().top >= tr.el.getBoundingClientRect().top) return;
+    if (!p || (el && el.getBoundingClientRect().top >= tr.el.getBoundingClientRect().top)) return; // one without a row is further up
     newer.hidden = false;
     newer.lastChild.textContent = plural(list.posts.filter(x => x.create_at > tr.newFrom && x.user_id !== store.me).length, 'new message');
   }

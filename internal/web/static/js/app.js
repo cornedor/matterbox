@@ -112,6 +112,7 @@ async function route(isFresh = false) {
   $('#view').scrollTop = 0;
   $('#view').className = 'v-' + r.name;
   $('#viewbar').hidden = isStage(r);
+  delete document.documentElement.dataset.starts;
   remember(r);
   if (r.name === 'channel') app.channel = r.params.id;
   if (PHONE.matches) document.body.classList.add('no-side');
