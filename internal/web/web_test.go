@@ -224,7 +224,7 @@ func TestLocalTeamShowsCombinedDMsAliasesAndPlaceholders(t *testing.T) {
 	for _, id := range s.Tabs[i].Channels {
 		labels = append(labels, s.Channels[id].Type+":"+s.Channels[id].Label)
 	}
-	want := []string{"combined:Planner crew", "D:mira", "G:jonas, lars, robin", "O:planner", "O:Incidents", "localdm:jonas", "localdm:lars"}
+	want := []string{"combined:Planner crew", "D:mira", "G:jonas, lars", "O:planner", "O:Incidents", "localdm:jonas", "localdm:lars"}
 	if !slices.Equal(labels, want) {
 		t.Errorf("rows = %v, want %v", labels, want)
 	}

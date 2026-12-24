@@ -8,6 +8,8 @@ import api from './lib/api.js';
 import { store } from './store.js';
 import { askQuestion } from './view_search.js';
 import { app } from './ctx.js';
+import { conversation } from './layouts.js';
+import { conversationID, split, splitPost } from './stage.js';
 import { channelIcon, directMessage, openChannel, openPost, personAvatar, statusDot } from './channels.js';
 import { commands } from './commands.js';
 import { snippet } from './message.js';
@@ -34,7 +36,7 @@ function places(q) {
   }).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, ROWS);
   return channels.map(({ c, idx }) => {
     const p = c.partner && store.person(c.partner), team = store.tabs.find(t => t.kind === 'team' && t.id === c.team_id);
-    return { run: () => openChannel(c.id), el: [p ? h('span.side-ava', personAvatar(p, 20), statusDot(p.status)) : channelIcon(c), h('span.pal-title', lit(c.label, idx), p && p.name && h('span.dim', '  ' + p.name)), c.mentions || c.unread ? h('span.nav-badge' + (c.mentions ? '.hot' : ''), String(c.mentions || c.unread)) : null, h('span.pal-sub', team ? team.name : c.type === 'combined' ? 'Combined' : 'Messages')] };
+    return { run: () => openChannel(c.id), panel: async () => conversation(await conversationID(c.id)), el: [p ? h('span.side-ava', personAvatar(p, 20), statusDot(p.status)) : channelIcon(c), h('span.pal-title', lit(c.label, idx), p && p.name && h('span.dim', '  ' + p.name)), c.mentions || c.unread ? h('span.nav-badge' + (c.mentions ? '.hot' : ''), String(c.mentions || c.unread)) : null, h('span.pal-sub', team ? team.name : c.type === 'combined' ? 'Combined' : 'Messages')] };
   });
 }
 async function strangers(q) {
@@ -42,7 +44,12 @@ async function strangers(q) {
   if (s.length < 2) return [];
   const known = new Set(Object.values(store.channels).map(c => c.partner).filter(Boolean));
   return (await api.get('/users?q=' + encodeURIComponent(s))).filter(p => !known.has(p.id) && p.id !== store.me)
-    .map(p => ({ group: 'People', run: () => directMessage('@' + p.username), el: [personAvatar(p, 20), h('span.pal-title', p.username, h('span.dim', '  ' + (p.name || ''))), h('span.pal-sub', 'New conversation')] }));
+    .map(p => ({ group: 'People', run: () => directMessage('@' + p.username), panel: () => newConversation(p.username), el: [personAvatar(p, 20), h('span.pal-title', p.username, h('span.dim', '  ' + (p.name || ''))), h('span.pal-sub', 'New conversation')] }));
+}
+async function newConversation(username) {
+  const { id } = await api.post('/dm', { users: '@' + username });
+  if (!store.channel(id)) store.adopt(await api.get('/session'));
+  return conversation(id);
 }
 function commandRows(q) {
   const all = [...commands.forPost(), ...commands.all()], last = recent();
@@ -60,34 +67,35 @@ async function hits(q) {
   return [all, ...(d.hits || []).map(x => {
     const t = h('span.pal-title', snippet(x.post));
     markTerms(t, d.terms);
-    return { group: d.note || 'Messages', run: () => openPost(x.post), el: [h('span.pal-key', '@' + x.post.user), t, h('span.pal-sub', x.path + ' · ' + shortTime(x.post.create_at))] };
+    return { group: d.note || 'Messages', run: () => openPost(x.post), split: () => splitPost(x.post), el: [h('span.pal-key', '@' + x.post.user), t, h('span.pal-sub', x.path + ' · ' + shortTime(x.post.create_at))] };
   })];
 }
 const isQuestion = q => store.settings.ask && q.trim().endsWith('?');
 
-export function openPalette(mode = 'goto', text = '') {
+// openPalette opens it in a mode. With onPick it only asks for a conversation, and gives that its panel.
+export function openPalette(mode = 'goto', text = '', { onPick = null } = {}) {
   let rows = [], sel = 0, turn = 0, timer = 0;
   const badge = h('button.pal-mode', { type: 'button', tabindex: -1, title: 'Another mode (tab)', onclick: () => cycle(1) });
   const input = h('input.pal-input', { type: 'text', value: text, autofocus: true, spellcheck: false, autocomplete: 'off', 'aria-label': 'Command palette', oninput: () => { sigils(); sel = 0; fill(); } });
   const tabs = h('div.pal-tabs'), spin = h('span.pal-spin', { hidden: true }), list = h('div.pal-list', { role: 'listbox' });
-  const foot = h('div.pal-foot', h('kbd', '⏎'), ' open  ', h('kbd', 'tab'), ' next mode  ', h('kbd', '>'), ' commands  ', h('kbd', '/'), ' search', store.settings.ask && [' · end with ', h('kbd', '?'), ' to ask']);
+  const foot = onPick ? h('div.pal-foot', h('kbd', '⏎'), ' open it beside this') : h('div.pal-foot', h('kbd', '⏎'), ' open  ', h('kbd', kbd('mod+Enter')), ' in split  ', h('kbd', 'tab'), ' next mode  ', h('kbd', '>'), ' commands  ', h('kbd', '/'), ' search', store.settings.ask && [' · end with ', h('kbd', '?'), ' to ask']);
   const m = app.ui.modal(h('div.pal', h('div.pal-head', badge, input, spin), tabs, list, foot), { className: 'palette-modal' });
   const opt = { input: true, hidden: true };
-  m.scope.act('input_down', () => move(1), opt).act('input_up', () => move(-1), opt).bind('Enter', () => take(sel), '', opt).bind('Tab', () => cycle(1), '', opt).bind('shift+Tab', () => cycle(-1), '', opt);
+  m.scope.act('input_down', () => move(1), opt).act('input_up', () => move(-1), opt).bind('Enter', () => take(sel), '', opt).bind('mod+Enter', () => take(sel, true), '', opt).bind('Tab', () => cycle(1), '', opt).bind('shift+Tab', () => cycle(-1), '', opt);
   input.addEventListener('keydown', e => { if (e.key === 'Backspace' && !input.value && mode !== 'goto') { e.preventDefault(); setMode('goto'); } });
 
   // ">" and "/" typed first pick the mode, as in the terminal app and in Mattermost.
   function sigils() {
     const to = { '>': 'command', '/': 'search' }[input.value[0]];
-    if (to && mode === 'goto') { input.value = input.value.slice(1); setMode(to); }
+    if (to && mode === 'goto' && !onPick) { input.value = input.value.slice(1); setMode(to); }
   }
   function setMode(next) { mode = next; sel = 0; head(); fill(); }
-  function cycle(d) { const i = MODES.findIndex(([id]) => id === mode); setMode(MODES[(i + d + MODES.length) % MODES.length][0]); input.focus(); }
+  function cycle(d) { if (onPick) return; const i = MODES.findIndex(([id]) => id === mode); setMode(MODES[(i + d + MODES.length) % MODES.length][0]); input.focus(); }
   function head() {
     const [, name, hint] = MODES.find(([id]) => id === mode);
-    badge.textContent = name;
+    badge.textContent = onPick ? 'Beside it' : name;
     input.placeholder = hint;
-    tabs.replaceChildren(...MODES.map(([id, label]) => h('button.pal-tab' + (id === mode ? '.on' : ''), { type: 'button', tabindex: -1, onclick: () => { setMode(id); input.focus(); } }, label)));
+    if (!onPick) tabs.replaceChildren(...MODES.map(([id, label]) => h('button.pal-tab' + (id === mode ? '.on' : ''), { type: 'button', tabindex: -1, onclick: () => { setMode(id); input.focus(); } }, label)));
   }
   async function fill() {
     const q = input.value, mine = ++turn;
@@ -114,7 +122,7 @@ export function openPalette(mode = 'goto', text = '') {
     rows.forEach((r, i) => {
       if (r.group && r.group !== group) nodes.push(h('div.pal-hdr', r.group));
       group = r.group || group;
-      nodes.push(h('div.pal-row' + (i === sel ? '.sel' : ''), { role: 'option', onclick: () => take(i), onpointermove: () => { if (sel !== i) { sel = i; mark(false); } } }, r.el));
+      nodes.push(h('div.pal-row' + (i === sel ? '.sel' : ''), { role: 'option', onclick: e => take(i, e.ctrlKey || e.metaKey), onpointermove: () => { if (sel !== i) { sel = i; mark(false); } } }, r.el));
     });
     list.replaceChildren(...(nodes.length ? nodes : [h('div.pal-msg', empty)]));
     mark(true);
@@ -125,11 +133,11 @@ export function openPalette(mode = 'goto', text = '') {
     if (on && scroll) on.scrollIntoView({ block: 'nearest' });
   }
   function move(d) { if (rows.length) { sel = (sel + d + rows.length) % rows.length; mark(true); } }
-  function take(i) {
-    const r = rows[i];
-    if (!r) return;
+  function take(i, isSplit = false) {
+    const r = rows[i], go = !r ? null : onPick ? async () => onPick(await r.panel()) : !isSplit ? r.run : r.panel ? async () => split(await r.panel()) : r.split || r.run;
+    if (!go) return;
     m.close();
-    Promise.resolve().then(r.run).catch(app.ui.errToast);
+    Promise.resolve().then(go).catch(app.ui.errToast);
   }
   head();
   sigils();

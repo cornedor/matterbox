@@ -60,10 +60,10 @@ body.no-side #side, body.no-side #splitter { display: none; }
 .cstatus { flex: none; font-weight: 400; }
 
 /* ---- the view and the bar over it */
-#main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; } #main:has(> .v-channel) { background: var(--page); }
+#main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 #top, #side { --bg: var(--page); } /* the fields in them */
 #viewbar { flex: none; min-width: 0; display: flex; align-items: center; gap: var(--pad); height: var(--bar-h); padding: 0 calc(var(--pad) * 1.5); border-bottom: 1px solid var(--border); white-space: nowrap; }
-#viewbar > .spacer { flex: 1 1 0; } #viewbar > .btn, #viewbar > .chip { flex: none; }
+#viewbar[hidden] { display: none; } #viewbar > .spacer { flex: 1 1 0; } #viewbar > .btn, #viewbar > .chip { flex: none; }
 #view { flex: 1; min-height: 0; overflow: auto; outline: none; position: relative; }
 .vb-title { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .vb-title .dim { font-weight: 400; }
 .chan-name { flex: none; max-width: 60%; display: inline-flex; align-items: center; gap: .5rem; height: 2rem; margin-left: -.429rem; padding: 0 .429rem; font: inherit; font-weight: 700; color: var(--fg); background: none; border: 0; border-radius: var(--radius); cursor: pointer; }

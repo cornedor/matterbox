@@ -14,6 +14,7 @@ import (
 	"matterbox/internal/hidden"
 	"matterbox/internal/mm"
 	"matterbox/internal/safeterm"
+	"matterbox/internal/ui"
 )
 
 const (
@@ -53,6 +54,7 @@ type hub struct {
 
 	combined   []combinedChannel
 	localTeams []localTeam
+	groupNames map[string]string // the user's own, by channel id
 }
 
 // person is what the browser shows of a user.
@@ -82,6 +84,7 @@ func newHub(s *Server) *hub {
 		unread: map[string]int{}, mentions: map[string]int{}, people: map[string]person{}, saved: map[string]bool{},
 		reload:   make(chan struct{}, 1),
 		combined: newCombined(s.cfg.CombinedChannels), localTeams: newLocalTeams(s.cfg.LocalTeams),
+		groupNames: ui.GroupNames(),
 	}
 }
 
@@ -342,10 +345,18 @@ func (h *hub) label(ch *model.Channel) string {
 		}
 		return cmp.Or(h.people[id].Username, id[:min(len(id), 8)])
 	case model.ChannelTypeGroup:
-		return cmp.Or(safeterm.Line(hidden.Strip(ch.DisplayName)), "group")
+		return cmp.Or(safeterm.Line(ui.GroupName(ch, h.me.Username, h.groupNames)), "group")
 	default:
 		return safeterm.Line(hidden.Strip(cmp.Or(ch.DisplayName, ch.Name)))
 	}
+}
+
+// readGroupNames takes over the names given in the terminal since.
+func (h *hub) readGroupNames() {
+	names := ui.GroupNames()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.groupNames = names
 }
 
 // path is the channel's place for a transcript or a search hit: "Team / channel".

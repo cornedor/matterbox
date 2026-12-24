@@ -810,6 +810,8 @@ type Model struct {
 	localHome    map[string]string
 	homeVisible  map[string][]*model.Channel
 	channelAlias map[string]string
+	// groupNames are the user's own names for group DMs (see groupnames.go).
+	groupNames map[string]string
 
 	// Feed tab state: the combined unread feed (one bubble per unread
 	// channel, across every team + DMs). Activated by U or by selecting
@@ -1501,6 +1503,7 @@ func New(client *mm.Client, cfg *config.Config) Model {
 		switcher:            &sw,
 		reactionSearch:      &rs,
 		openStats:           stats,
+		groupNames:          GroupNames(),
 		emojiUsage:          emojiUsage,
 		mentionUsage:        mentionUsage,
 		kaomojiUsage:        kaomojiUsage,
@@ -3444,8 +3447,8 @@ func (m *Model) channelLabel(c *model.Channel) string {
 		}
 		return "@?"
 	case model.ChannelTypeGroup:
-		if c.DisplayName != "" {
-			return "·" + safeterm.Line(hidden.Strip(c.DisplayName))
+		if name := m.groupName(c); name != "" {
+			return "·" + safeterm.Line(name)
 		}
 		return "·group"
 	case model.ChannelTypePrivate:

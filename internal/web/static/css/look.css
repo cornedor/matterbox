@@ -21,7 +21,7 @@
 [data-own="right"]:not([data-layout="compact"]) .chan .msg.me > .msg-main { display: flex; flex-direction: column; align-items: flex-end; }
 [data-own="right"]:not([data-layout="compact"]) .chan .msg.me .msg-tools { right: auto; left: calc(var(--pad) * 1.5); }
 [data-own="right"]:not([data-layout="compact"]) .chan .msg.me :is(.msg-body, .linkcard, .attach) { max-width: min(80%, 42rem); }
-[data-own="right"]:not([data-layout="compact"]) .chan .msg.me :is(.msg-reacts, .files, .msg-refs) { justify-content: flex-end; }
+[data-own="right"]:not([data-layout="compact"]) .chan .msg.me :is(.msg-reacts, .files, .file-cards, .msg-refs) { justify-content: flex-end; }
 
 /* ---- threads: a line under every message that has answers, in the gap left of the pictures below it */
 .thread .msg::before { content: ""; position: absolute; top: -.286rem; bottom: 0; left: calc(var(--pad) * 1.5 + 1.143rem - 1px); width: calc(var(--depth, 0) * 1.429rem - 2px); pointer-events: none; background: repeating-linear-gradient(90deg, var(--bg-4) 0 2px, transparent 2px 1.429rem); }

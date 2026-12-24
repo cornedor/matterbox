@@ -27,12 +27,14 @@ export function fromConfig(spec) {
   return (mods.has('ctrl') ? 'ctrl+' : '') + (mods.has('alt') ? 'alt+' : '') + (mods.has('super') ? 'meta+' : '') + k;
 }
 
+const ALT_SIGNS = { Backslash: '\\', Minus: '-' };
 export function keyOf(e) {
   let k = e.key === ' ' ? 'Space' : e.key;
   if (['Shift', 'Control', 'Alt', 'Meta', 'Dead'].includes(k)) return '';
   if (k.length === 1 && /[a-z]/i.test(k)) k = e.shiftKey ? k.toUpperCase() : k.toLowerCase();
   // Alt changes the character on a mac (alt+d is ∂): the physical key says what was meant.
   if (e.altKey && k.length === 1 && /^(Key[A-Z]|Digit\d)$/.test(e.code)) k = e.shiftKey ? e.code.slice(-1) : e.code.slice(-1).toLowerCase();
+  if (e.altKey && !e.shiftKey && k.length === 1 && ALT_SIGNS[e.code]) k = ALT_SIGNS[e.code];
   if (k.length > 1 && e.shiftKey && k !== 'Space') k = 'shift+' + k;
   return (e.ctrlKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.metaKey ? 'meta+' : '') + k;
 }
@@ -92,7 +94,7 @@ document.addEventListener('keydown', e => {
   const k = keyOf(e);
   if (!k) return;
   // Tab walks the bars as usual; only the page itself gives it a meaning.
-  if (k.endsWith('Tab') && e.target.closest && e.target.closest('#top, #viewbar, .modal, #panel header')) { if (!scopes.some(s => s.layer > 2)) return; }
+  if (k.endsWith('Tab') && e.target.closest && e.target.closest('#top, #viewbar, .modal, #panel header, .pane-head')) { if (!scopes.some(s => s.layer > 2)) return; }
   const b = find(k, inField(e.target));
   if (!b) return;
   // Enter and space on a focused button or link press it.

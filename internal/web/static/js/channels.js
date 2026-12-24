@@ -50,13 +50,13 @@ export function emoji(name, glyph) {
 
 export const channelURL = (id, root) => '/c/' + encodeURIComponent(id) + (root ? '/t/' + root : '');
 
-// openChannel goes to a channel; a direct message nobody started yet is made first.
+// openChannel goes to a channel, alone unless the layout on screen may show it; a direct message nobody started yet is made first.
 export async function openChannel(id, opts = {}) {
   const c = store.channel(id);
   if (c && c.type === 'localdm') { await directMessage(c.name); return; }
   store.opens[id] = (store.opens[id] || 0) + 1;
   const isOpen = !!app.transcript && app.channel === id;
-  app.go(channelURL(id) + (opts.post ? '?p=' + opts.post : ''));
+  app.go(channelURL(id) + (opts.post ? '?p=' + opts.post : ''), { alone: opts.alone });
   if (isOpen && !opts.post) await app.transcript.present(); // it keeps its view, so its place too
 }
 export async function directMessage(users) {
@@ -80,7 +80,11 @@ export async function joinChannel(id) {
 export async function openPost(p, { thread = false } = {}) {
   app.go(channelURL(p.channel_id, thread || p.root_id ? p.root_id || p.id : '') + '?p=' + (p.root_id || p.id) + (p.root_id ? '&r=' + p.id : ''));
 }
-export async function openPostID(id) { await openPost(await api.get('/posts/' + id)); }
+export async function openPostID(id) {
+  const p = await api.get('/posts/' + id);
+  await openPost(p);
+  return p;
+}
 
 // permalink is the link Mattermost itself uses, so colleagues on any client can open it.
 export function permalink(p) {

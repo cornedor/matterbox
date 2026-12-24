@@ -110,7 +110,8 @@ type channelView struct {
 	LabelFX string `json:"label_fx,omitempty"` // HTML, when the name carries text effects
 	// DisplayName is the channel's own name where Label shows the user's alias.
 	DisplayName string `json:"display_name,omitempty"`
-	Header      string `json:"header,omitempty"` // HTML
+	OwnName     string `json:"own_name,omitempty"` // the user's name for a group
+	Header      string `json:"header,omitempty"`   // HTML
 	Purpose     string `json:"purpose,omitempty"`
 	// HeaderText is the header's markdown, for the edit form.
 	HeaderText string   `json:"header_text,omitempty"`
@@ -233,7 +234,7 @@ func (h *hub) channelView(ch *model.Channel) channelView {
 	cv := channelView{
 		channelState: h.state(ch.Id), Type: string(ch.Type), TeamID: ch.TeamId, Name: ch.Name, Label: h.label(ch),
 		HeaderText: safeterm.Text(ch.Header), Purpose: safeterm.Text(ch.Purpose),
-		Partner: h.partnerID(ch), Default: ch.Name == model.DefaultChannelName, CreateAt: ch.CreateAt,
+		Partner: h.partnerID(ch), Default: ch.Name == model.DefaultChannelName, CreateAt: ch.CreateAt, OwnName: h.groupNames[ch.Id],
 	}
 	if ch.Type != model.ChannelTypeDirect {
 		cv.LabelFX = effectHTML(ch.DisplayName)

@@ -10,6 +10,7 @@ import { lookPreview } from './look_preview.js';
 import * as notifier from './lib/notify.js';
 import { store, prefs } from './store.js';
 import { app, outsideSide } from './ctx.js';
+import { MODES, apply, defaultMode, isBuiltIn, modeOf, setMode, siteOf, sites } from './links.js';
 
 const FS_MIN = 11, FS_MAX = 20, LINE_HEIGHTS = [0, 1.3, 1.45, 1.6, 1.8];
 const SAMPLE = { ui: 'The quick brown fox jumps over the lazy dog 0123456789', mono: 'const ok = a !== b && c >= 0 ? x => y : null; // -> <= == =>' };
@@ -116,6 +117,26 @@ export function mountSettings(_, host, bar) {
     };
   }
 
+  // ---- link previews
+  const siteRow = site => ({
+    ...choice(site, isBuiltIn(site) ? 'As it comes' : 'Your choice. del goes back to the default', 'Link previews', Object.keys(MODES), () => modeOf(site), v => setMode(site, v), v => MODES[v]), reset: () => { setMode(site, ''); draw(); },
+  });
+  const addSite = {
+    name: 'Another site', desc: 'Also with a right-click on a preview', section: 'Link previews', change: () => box.querySelector('.st-site').focus(),
+    render: () => h('input.input.st-site', { type: 'text', tabindex: -1, spellcheck: false, autocomplete: 'off', placeholder: 'example.com', 'aria-label': 'Another site', onkeydown: e => {
+      if (e.key !== 'Enter') return;
+      const site = siteOf(e.target.value.trim());
+      if (!site.includes('.')) { app.ui.toast('Write a site like example.com', { kind: 'err' }); return; }
+      setMode(site, defaultMode());
+      draw();
+    } }),
+  };
+  const linkRows = () => [
+    choice('Link previews', 'The card under a message for a link in it. A link that has a ticket or merge request chip gets none', 'Link previews', Object.keys(MODES), defaultMode, v => apply(() => prefs.set('preview.default', v === 'compact' ? '' : v)), v => MODES[v]),
+    choice('Images in previews', 'They come from the site itself, which then sees that you looked', 'Link previews', ['', 'click'], () => prefs.get('preview.images'), v => apply(() => prefs.set('preview.images', v)), v => (v ? 'after a click' : 'at once')),
+    ...sites().map(siteRow), addSite,
+  ];
+
   // ---- keys
   const keyRows = () => keys.actions().filter(a => !NOT_HERE.has(a.id)).map(a => ({ name: a.desc, desc: a.id, section: 'Keys', render: () => h('span.st-val', a.changed && h('span.chip', 'yours'), a.specs.length ? a.specs.slice(0, 4).map(s => h('kbd', kbd(s))) : h('span.faint', 'none')) }));
 
@@ -123,6 +144,7 @@ export function mountSettings(_, host, bar) {
   const options = () => [
     { name: 'Look', desc: 'Sets everything under Messages at once, and the density, corners, frame and formatting buttons', section: 'Look', wide: true, render: looks, change: d => useLook(cycle(LOOKS.map(l => l.id), look.current.id, d)), reset: () => useLook(LOOKS[0].id) },
     ...['layout', 'replies', 'threads', 'names', 'own', 'pictures', 'times', 'width', 'thumbs'].map(k => lookRow(k, 'Messages')),
+    ...linkRows(),
     { name: 'Theme', desc: 'Every colour comes from it', section: 'Appearance', wide: true, render: themes, change: d => { theme.set(cycle(theme.presets.map(p => p.id), theme.current, d)); draw(); }, reset: () => { theme.set('auto'); draw(); } },
     accent, choice('Density', 'Room between rows and panels', 'Appearance', ['compact', 'normal', 'roomy'], () => theme.density, v => theme.setDensity(v)), fontSize,
     choice('Motion', 'Animations, text effects included', 'Appearance', ['auto', 'reduce'], () => theme.motion, v => theme.setMotion(v), v => (v === 'auto' ? 'as the system' : 'reduced')), lookRow('corners', 'Appearance'), lookRow('frame', 'Appearance'), custom,

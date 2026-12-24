@@ -3,6 +3,7 @@ package demo
 import (
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -24,6 +25,18 @@ type line struct {
 	reactions string // "emoji:user,user emoji:user"
 	files     []string
 	replies   []line
+}
+
+// harborVideo is twelve seconds of a ship passing a crane, with its time in the corner.
+//
+//go:embed harbor.webm
+var harborVideo []byte
+
+// cards are the links the server knows more about, as Mattermost reads it from their pages.
+var cards = map[string]map[string]any{
+	"https://github.com/yuin/goldmark": {"site_name": "GitHub", "title": "yuin/goldmark", "description": "A markdown parser written in Go. Easy to extend, standard(CommonMark) compliant, well structured."},
+	"https://www.youtube.com/watch?v=aqz-KE-bpKQ": {"site_name": "YouTube", "title": "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film",
+		"images": []map[string]string{{"secure_url": "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg"}}},
 }
 
 // seed fills the server with the fictional Harbor company.
@@ -111,6 +124,8 @@ func (s *Server) seed() {
 	})
 	s.addPoll(planner.Id, "Where do we have the team lunch?", []string{"Pier 7", "The Lighthouse", "Fish stand"})
 	s.talk(planner.Id, 40*time.Minute, 4*time.Minute, []line{
+		{who: "jonas", text: "The crane from the quay, and the manual that came with it.", files: []string{"crane.webm", "crane-manual.pdf"}},
+		{who: "mira", text: "How far the arm bends under a load:\n\n$$\\delta = \\frac{F L^3}{3 E I}, \\quad \\sigma_{max} = \\frac{F L}{W}$$\n\nThe parser for the notes is https://github.com/yuin/goldmark"},
 		{who: "sofia", text: "The model of the new crane, and the list of ships that came by.", files: []string{"crane.stl", "ships.csv", "notes.md"}},
 		{who: "mira", text: "@robin the tide feed is back. Details in ~incidents"},
 	})
@@ -138,6 +153,7 @@ func (s *Server) seed() {
 	s.talk(lunch.Id, 30*time.Hour, 3*time.Hour, []line{
 		{who: "jonas", text: "Look what swam by :eyes:", files: []string{"seal.png"}, reactions: "heart_eyes:sofia,aiko,mira tada:lars"},
 		{who: "aiko", text: ":smile: :tada: :harbor:"},
+		{who: "sofia", text: "For Friday evening: https://www.youtube.com/watch?v=aqz-KE-bpKQ"},
 	})
 	s.talk(music.Id, 90*time.Hour, 60*time.Hour, []line{{who: "sofia", text: "Sea shanties all day."}})
 	s.talk(dmMira.Id, 27*time.Hour, 12*time.Minute, []line{
@@ -221,6 +237,8 @@ func (s *Server) seedFiles() {
 	s.addFile("week-view.png", drawWeek())
 	s.addFile("seal.png", drawSea())
 	s.addFile("crane.stl", crane())
+	s.addFile("crane.webm", harborVideo)
+	s.addFile("crane-manual.pdf", manual("The quay crane", "It lifts 40 tonnes.", "Its arm reaches berth 7.", "Keep clear of the hook."))
 	s.addFile("ships.csv", []byte("ship,length,flag\nNordic Star,182,NO\nMaria Celeste,95,PT\nHollandia,120,NL\n"))
 	s.addFile("notes.md", []byte("# Notes\n\n- The crane lifts **40** tonnes\n- Its arm reaches berth 7\n"))
 	s.emoji[model.NewId()] = &file{info: &model.FileInfo{Name: "harbor"}, data: drawEmoji()}
@@ -229,6 +247,34 @@ func (s *Server) seedFiles() {
 func encode(img image.Image) []byte {
 	var buf bytes.Buffer
 	_ = png.Encode(&buf, img) // writing to memory cannot fail
+	return buf.Bytes()
+}
+
+// manual is a PDF of one page with a title and lines of text.
+func manual(title string, lines ...string) []byte {
+	page := "BT /F1 28 Tf 60 760 Td (" + title + ") Tj /F1 14 Tf"
+	for _, l := range lines {
+		page += " 0 -32 Td (" + l + ") Tj"
+	}
+	page += " ET"
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 4 0 R >> >> >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(page), page),
+	}
+	var at []int
+	for i, o := range objects {
+		at = append(at, buf.Len())
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	table := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, n := range at {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", n)
+	}
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, table)
 	return buf.Bytes()
 }
 

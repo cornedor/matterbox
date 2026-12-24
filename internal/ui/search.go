@@ -259,7 +259,7 @@ func (m Model) searchInValue(c *model.Channel) string {
 		}
 		return ""
 	case model.ChannelTypeGroup:
-		return c.DisplayName
+		return m.groupName(c)
 	case combinedChannelType:
 		return "" // no server-side channel to scope to
 	default:
@@ -437,7 +437,7 @@ func (m Model) channelMatchesIn(c *model.Channel, in string) bool {
 		}
 		return false
 	case model.ChannelTypeGroup:
-		return strings.EqualFold(c.DisplayName, in)
+		return strings.EqualFold(m.groupName(c), in) || strings.EqualFold(c.DisplayName, in)
 	default:
 		return strings.EqualFold(c.Name, in) || strings.EqualFold(c.DisplayName, in)
 	}

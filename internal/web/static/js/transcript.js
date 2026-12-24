@@ -303,7 +303,7 @@ export class Transcript {
   }
   onDouble(e) {
     const p = this.postAt(e);
-    if (p && !e.target.closest('button, a, .md, input, select, video') && allowed(ACTIONS[1], p)) app.reply(p);
+    if (p && !e.target.closest('button, a, .md, input, select, video') && allowed(ACTIONS.find(a => a.id === 'reply_in_thread'), p)) app.reply(p);
   }
   onMenu(e) {
     const p = this.postAt(e);
@@ -318,10 +318,11 @@ export class Transcript {
     if (e.pointerType !== 'touch') this.showTools(this.postAt(e));
   }
   showTools(p) {
-    if (!p || (this.tools && this.tools.post === p && this.tools.isConnected)) return;
+    const row = p && this.element(p.id);
+    if (!row || (this.tools && this.tools.post === p && this.tools.isConnected)) return;
     if (this.tools) this.tools.remove();
     this.tools = this.toolbar(p);
-    if (this.tools) this.element(p.id).append(this.tools);
+    if (this.tools) row.append(this.tools);
   }
   toolbar(p) {
     const list = ACTIONS.filter(a => TOOLS.includes(a.id) && allowed(a, p));

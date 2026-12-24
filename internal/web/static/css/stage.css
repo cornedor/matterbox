@@ -1,0 +1,42 @@
+/* The stage: panels side by side (js/stage.js places them), their headers, the strip of minimised ones, dragging. Tokens only. */
+#main:has(> .v-channel, > .v-layout) { background: var(--page); } #view:is(.v-channel, .v-layout) { overflow: hidden; }
+.stage { display: flex; height: 100%; }
+.st-field { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--border); }
+.pane { position: absolute; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; --ring: var(--page); background: var(--page); container-type: inline-size; } .pane.away { visibility: hidden; }
+.pane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; } .pane-body > .chan { flex: 1; min-height: 0; height: auto; }
+
+/* ---- a panel's header; the one in use has its name lit and a line under it */
+.pane-head { position: relative; flex: none; display: flex; align-items: center; gap: .143rem; height: var(--bar-h); padding: 0 var(--pad) 0 calc(var(--pad) * 1.5); border-bottom: 1px solid var(--border); white-space: nowrap; user-select: none; }
+.pane-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--pad); } .pane-bar > .spacer { flex: 1 1 0; } .pane-bar > .btn, .pane-bar > .chip { flex: none; } .pane-tools { flex: none; display: flex; }
+.pane-grip { display: flex; margin-left: calc(var(--pad) * -1); padding: .286rem .143rem; color: var(--fg-3); opacity: .6; } .pane-head:hover .pane-grip { opacity: 1; }
+.stage:not(.alone, .tabs) .pane-head { cursor: grab; } .stage:not(.alone) .pane.on .pane-head { box-shadow: inset 0 -2px 0 var(--accent); } .stage:not(.alone) .pane:not(.on) .pane-bar { opacity: .75; }
+.stage.alone :is(.pane-grip, .pane-many), .stage.tabs :is(.pane-grip, .pane-split, .pane-many) { display: none; } .pane.zoomed .pane-head { background: var(--accent-bg); }
+@container (max-width: 34rem) { .chan-about { display: none; } .chan-name { max-width: none; flex: 0 1 auto; min-width: 0; } }
+@container (max-width: 24rem) { .pane-split, .pane-channel .pane-bar > .btn { display: none; } } /* the menus have them */
+
+/* ---- between the panels, and what is minimised */
+.st-line { position: absolute; z-index: 5; cursor: col-resize; touch-action: none; } .st-line.down { cursor: row-resize; } .st-line:hover, .sizing .st-line:active { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.st-strip { flex: none; display: flex; flex-direction: column; gap: .286rem; width: 2.571rem; padding: var(--pad) .286rem; overflow-y: auto; scrollbar-width: none; background: var(--frame); border-left: 1px solid var(--border); --ring: var(--frame); } .st-strip[hidden] { display: none; }
+.st-tab { flex: none; display: flex; flex-direction: column; align-items: center; gap: .429rem; max-height: 14rem; padding: .5rem 0; border: 0; border-radius: var(--radius); background: var(--bg-3); color: var(--fg-2); font: inherit; font-size: .857rem; cursor: pointer; } .st-tab:hover { color: var(--fg); background: var(--bg-4); }
+.st-tab-name { min-height: 0; writing-mode: vertical-rl; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage.tabs { flex-direction: column-reverse; } .tabs .st-strip { flex-direction: row; width: auto; padding: .286rem var(--pad); overflow: auto hidden; border-left: 0; border-bottom: 1px solid var(--border); } .tabs .st-tab { flex-direction: row; max-width: 11rem; padding: .357rem .714rem; } .tabs .st-tab-name { writing-mode: horizontal-tb; } .tabs .st-tab.on { background: var(--accent-bg); color: var(--fg); }
+
+/* ---- dragging and resizing: nothing under the pointer may take it, least of all a PDF */
+body:is(.dragging, .sizing) { user-select: none; } body:is(.dragging, .sizing) iframe, body.sizing .pane-body, body.dragging #toasts * { pointer-events: none; } body.dragging, body.dragging * { cursor: grabbing !important; } body.no-drop, body.no-drop * { cursor: no-drop !important; } body.sizing-side * { cursor: col-resize !important; } body.sizing-down * { cursor: row-resize !important; }
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 210; max-width: 18rem; padding: .357rem .714rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; font-weight: 600; color: var(--fg); background: var(--bg-2); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: var(--shadow); }
+.drag-to { position: fixed; z-index: 205; display: flex; align-items: center; justify-content: center; pointer-events: none; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); border: 2px solid var(--accent); border-radius: var(--radius); } .drag-to[hidden] { display: none; } .drag-to span { padding: .286rem .714rem; border-radius: var(--radius-pill); background: var(--bg-2); } .drag-to.row span { display: none; } body.no-drop .drag-to { border-color: var(--fg-3); background: none; }
+
+/* ---- in the sidebar: the layouts, and what hangs under a conversation */
+.side-list { position: relative; } .side-sec { display: flex; align-items: center; min-height: calc(var(--row) * .86); padding: 0 0 0 .571rem; font-size: .857rem; font-weight: 600; color: var(--fg-3); } .side-sec .btn.sq { height: 1.571rem; min-width: 1.714rem; }
+.side-ruler { height: 1px; margin: .429rem .571rem; background: var(--border); }
+.side-two { min-width: 0; display: flex; flex-direction: column; padding: .214rem 0; line-height: 1.3; } .side-rest { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .857rem; font-weight: 400; color: var(--fg-3); }
+.side-news { flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--fg-2); } .side-news.hot { background: var(--accent); }
+.side-things { display: flex; align-items: center; gap: .143rem; margin: 0 0 .143rem 1.143rem; padding-left: .357rem; } .side-things::before { content: ""; flex: none; align-self: flex-start; width: .5rem; height: .714rem; border: solid var(--fg-3); border-width: 0 0 1px 1px; opacity: .6; }
+.side-thing { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: .286rem; height: 1.5rem; padding: 0 .357rem; border: 0; border-radius: var(--radius); background: none; font: inherit; font-size: .857rem; color: var(--fg-3); cursor: pointer; } .side-thing span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .side-thing:hover { background: var(--bg-3); color: var(--fg); } .side-thing.more { flex: none; }
+
+/* ---- a file as a panel */
+.file-pane { flex: 1; min-height: 0; display: flex; outline: none; } .file-pane .lb-stage { padding: 0; } .file-pane .lb-doc { width: 100%; height: 100%; border: 0; border-radius: 0; } .file-pane .lb-stage video { width: 100%; height: 100%; background: #000; }
+.vid-speed, .vid-link { flex: none; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 700px) { .side-two { padding: .429rem 0; } .side-thing { height: 2.286rem; } .side-thing span { max-width: 9rem; } }
+@media (forced-colors: active) { .stage:not(.alone) .pane.on .pane-head { border-bottom: 2px solid Highlight; } }

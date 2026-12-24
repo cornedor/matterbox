@@ -9,6 +9,8 @@
 a.mention, a.chanlink, a.hashtag { cursor: pointer; } a.mention { padding: 0 .2em; border-radius: 3px; background: var(--accent-bg); } a.mention.me { background: color-mix(in srgb, var(--warn) 24%, transparent); color: var(--warn); font-weight: 600; } a.ref { cursor: pointer; font-family: var(--font-mono); font-size: .93em; }
 .hitmark { background: color-mix(in srgb, var(--warn) 38%, transparent); color: inherit; border-radius: 2px; }
 
+.tex { cursor: copy; border-radius: var(--radius); } .tex:hover { background: var(--bg-3); } .tex-block { display: block; width: fit-content; max-width: 100%; margin: .3em 0 .6em; padding: .3em .5em; overflow-x: auto; } .tex math { font-size: 1.15em; }
+
 .code { position: relative; margin: .3em 0 .6em; max-width: 100%; } .code pre { margin: 0; padding: .6em .85em; border: 1px solid var(--border); font-size: .92em; line-height: 1.5; tab-size: 4; background: var(--bg-3); }
 .code-bar { position: absolute; right: .3em; top: .3em; display: flex; align-items: center; gap: .3em; } .code-lang { color: var(--fg-3); font-size: .75em; padding: 0 .3em; background: var(--bg-3); } .code-copy { padding: .25em .4em; border: 1px solid var(--border); border-radius: calc(var(--radius) * .67); background: var(--bg-2); color: var(--fg-2); cursor: pointer; opacity: 0; } .code:hover .code-copy, .code-copy:focus-visible { opacity: 1; } .code-copy:hover { color: var(--fg); }
 @media (pointer: coarse) { .code-copy { opacity: 1; } }

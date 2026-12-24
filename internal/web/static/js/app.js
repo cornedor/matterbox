@@ -23,11 +23,13 @@ import { STATUSES, channelTitle, channelPath, channelURL, emoji, openPostID, ope
 import { pickEmoji } from './emojis.js';
 import { react } from './actions.js';
 import { snippet } from './message.js';
+import { filePane, openMoment } from './preview.js';
 import { interactiveDialog } from './dialogs.js';
-import { thread, threadView } from './thread.js';
+import { thread, threadViews, threadInUse } from './thread.js';
 import { registerPanels } from './panels.js';
 import { registerRefs } from './refs.js';
-import { mountChannel } from './view_channel.js';
+import { layouts } from './layouts.js';
+import { PHONE, layoutURL, mountStage } from './stage.js';
 import { mountFeed, mountSaved, mountStats } from './view_lists.js';
 import { mountSearch, mountAsk } from './view_search.js';
 import { mountSQL } from './view_sql.js';
@@ -35,9 +37,11 @@ import { mountDiff } from './view_diff.js';
 import { mountSettings } from './view_settings.js';
 
 const LAST = 'mb:last', NOTE_CHARS = 200;
-const PHONE = matchMedia('(max-width: 700px)');
 
-const VIEWS = { channel: mountChannel, feed: mountFeed, saved: mountSaved, stats: mountStats, search: mountSearch, ask: mountAsk, sql: mountSQL, diff: mountDiff, settings: mountSettings };
+const VIEWS = {
+  channel: ({ id, ...at }, host) => mountStage(layouts.desk(id), host, at), layout: ({ id }, host) => mountStage(layouts.get(id), host),
+  feed: mountFeed, saved: mountSaved, stats: mountStats, search: mountSearch, ask: mountAsk, sql: mountSQL, diff: mountDiff, settings: mountSettings,
+};
 let view = null;
 
 // parse reads an address: {name, params, key}; the same key keeps the view and only moves within it.
@@ -46,31 +50,57 @@ function parse(url) {
   const link = /^\/(?:[^/]+\/)?pl\/([a-z0-9]{26})$/.exec(u.pathname);
   if (link) return { name: 'permalink', params: { id: link[1] }, key: u.pathname };
   if (parts[0] === 'c' && parts[1]) return { name: 'channel', params: { id: parts[1], thread: parts[2] === 't' ? parts[3] : '', post: q.get('p') || '', reply: q.get('r') || '' }, key: 'c/' + parts[1] };
+  if (parts[0] === 'l' && parts[1]) return { name: 'layout', params: { id: parts[1] }, key: 'l/' + parts[1] };
   if (parts[0] === 'diff' && parts[2]) return { name: 'diff', params: { forge: parts[1], number: parts[2], repo: q.get('repo') || '' }, key: u.pathname + u.search };
-  if (parts.length === 1 && VIEWS[parts[0]] && !['channel', 'diff'].includes(parts[0])) return { name: parts[0], params: { q: q.get('q') || '' }, key: u.pathname + u.search };
+  if (parts.length === 1 && VIEWS[parts[0]] && !['channel', 'layout', 'diff'].includes(parts[0])) return { name: parts[0], params: { q: q.get('q') || '' }, key: u.pathname + u.search };
   return { name: '', params: {}, key: '' };
 }
 function home() {
-  const last = localStorage.getItem(LAST);
-  if (last && store.channel(last)) return channelURL(last);
+  const last = app.lastPlace();
+  if (last) return last;
   const first = [...store.teamTabs(), ...store.tabs].flatMap(t => t.channels).find(id => store.channel(id) && store.channel(id).type !== 'localdm');
   return first ? channelURL(first) : '/feed';
 }
 
-// go opens an address; isFresh starts its view again when it is already open.
-app.go = (url, { replace = false, isFresh = false } = {}) => {
+// lastPlace is the address of the conversation or layout last open, '' when it is gone.
+app.lastPlace = () => {
+  const last = localStorage.getItem(LAST) || '', { name, params } = parse(last.startsWith('/') ? last : channelURL(last));
+  if (name === 'channel' && store.channel(params.id)) return channelURL(params.id);
+  return name === 'layout' && layouts.get(params.id) ? layoutURL(params.id) : '';
+};
+const isStage = r => r.name === 'channel' || r.name === 'layout';
+function remember(r) { if (isStage(r)) localStorage.setItem(LAST, r.name === 'layout' ? layoutURL(r.params.id) : channelURL(r.params.id)); }
+function setAddress(url, replace) {
   const next = new URL(url, location.origin);
   if (next.pathname + next.search !== location.pathname + location.search) window.history[replace ? 'replaceState' : 'pushState']({}, '', next);
+}
+
+// go opens an address; isFresh starts its view again when it is already open. A conversation of the layout on screen gets
+// the focus there, unless it is to be opened alone.
+app.go = (url, { replace = false, isFresh = false, alone = false } = {}) => {
+  const r = parse(url);
+  if (!alone && app.route.name === 'layout' && r.name === 'channel' && app.stage && app.stage.has('channel:' + r.params.id)) { within(r); return; }
+  setAddress(url, replace);
   route(isFresh);
+};
+// moveTo changes the address for what is on screen already: a conversation that became a layout, or the way back.
+app.moveTo = (url, { replace = false } = {}) => {
+  setAddress(url, replace);
+  app.route = parse(url);
+  remember(app.route);
+  $('#view').className = 'v-' + app.route.name;
+  bus.emit('route', app.route);
 };
 
 async function route(isFresh = false) {
   const r = parse(location.href);
   if (!r.name) { app.go(home(), { replace: true }); return; }
   if (r.name === 'permalink') {
-    try { await openPostID(r.params.id); } catch (e) { ui.errToast(e); app.go(home(), { replace: true }); }
+    const { hash } = location;
+    try { openMoment(await openPostID(r.params.id), hash); } catch (e) { ui.errToast(e); app.go(home(), { replace: true }); }
     return;
   }
+  if (r.name === 'layout' && !layouts.get(r.params.id)) { ui.toast('That layout is closed'); app.go(home(), { replace: true }); return; }
   const isSame = !isFresh && view && app.route.key === r.key;
   app.route = r;
   if (isSame) { within(r); return; }
@@ -79,69 +109,98 @@ async function route(isFresh = false) {
   if (panel.kind && (!keepsPanel || r.name === 'diff')) panel.drop();
   $('#view').scrollTop = 0;
   $('#view').className = 'v-' + r.name;
-  if (r.name === 'channel') { localStorage.setItem(LAST, r.params.id); app.channel = r.params.id; }
+  $('#viewbar').hidden = isStage(r);
+  remember(r);
+  if (r.name === 'channel') app.channel = r.params.id;
   if (PHONE.matches) document.body.classList.add('no-side');
   view = VIEWS[r.name](r.params, $('#view'), $('#viewbar'));
-  notifier.setTitle(view.title);
-  $('#vtitle').textContent = view.title;
+  if (r.name === 'channel') nav.reveal(r.params.id);
+  paintTitle();
   bus.emit('route', r);
   if (!r.params.thread && view.focus) view.focus();
 }
-// within follows an address inside the channel already open: another thread, a post to show.
-function within({ params }) {
-  const { thread: root, post, reply } = params;
-  if (root && !(panel.kind === 'thread' && panel.params.root === root)) openThreadPanel(root, { focusPost: reply });
-  else if (root && reply) panel.view.tr.show(reply).catch(ui.errToast);
-  else if (!root && panel.kind === 'thread') panel.drop();
+function paintTitle() { notifier.setTitle(view.title); $('#vtitle').textContent = view.title; }
+
+// within follows an address inside the conversation already open: another thread, a post to show.
+function within({ name, params }) {
+  if (name !== 'channel') return;
+  const { id, thread: root, post, reply } = params, key = 'channel:' + id;
+  if (!app.stage.has(key)) app.stage.show(layouts.desk(id)); // it was closed, and something under it stayed
+  app.stage.reveal(key);
+  if (root) showThread(root, { focusPost: reply });
+  else if (panel.kind === 'thread' && app.route.name === 'channel') panel.drop();
   if (post && app.transcript) app.transcript.show(post).catch(ui.errToast);
-}
-function openThreadPanel(root, opts = {}) {
-  const p = app.transcript && app.transcript.list.find(root);
-  panel.open('thread', { channel: p ? p.channel_id : app.channel, root, ...opts });
 }
 
 // ---- threads and answering
-app.openThread = (p, reply) => {
-  const root = p.root_id || p.id;
-  if (app.route.name !== 'channel') { openPost(p, { thread: true }); return; }
-  const target = reply || (p.root_id ? p : null);
-  window.history.pushState({}, '', channelURL(app.channel, root));
+// showThread brings a thread up where it is on screen, else in the side panel.
+function showThread(root, { channel, focusPost = '', reply = null } = {}) {
+  const key = 'thread:' + root;
+  if (app.stage && app.stage.has(key)) app.stage.reveal(key); // also one that is minimised or behind another
+  const open = threadViews().find(t => t.list.rootId === root);
+  if (!open) {
+    const p = app.transcript && app.transcript.list.find(root);
+    panel.open('thread', { channel: channel || (p ? p.channel_id : app.channel), root, focusPost, reply });
+    return;
+  }
+  if (!app.stage || !app.stage.has(key)) panel.focus();
+  if (focusPost && focusPost !== root) open.tr.show(focusPost).catch(ui.errToast);
+  if (reply) open.composer.replyTo(reply);
+}
+// A conversation by itself has its thread in the address, so a reload shows it again.
+function addressThread(root) {
+  if (app.route.name !== 'channel' || (app.stage && root && app.stage.has('thread:' + root))) return;
+  setAddress(channelURL(app.route.params.id, root));
   app.route = parse(location.href);
-  panel.open('thread', { channel: p.channel_id, root, focusPost: target ? target.id : '' });
+}
+app.openThread = (p, reply) => {
+  const root = p.root_id || p.id, target = reply || (p.root_id ? p : null);
+  if (!app.stage) { openPost(p, { thread: true }); return; }
+  addressThread(root);
+  showThread(root, { channel: p.channel_id, focusPost: target ? target.id : '' });
 };
 app.reply = p => {
-  const open = threadView();
-  if (open && open.list.holdsPost(p)) { if (p.root_id) open.composer.replyTo(p); else { open.composer.cancel(); open.composer.focus(); } return; }
-  if (app.route.name !== 'channel') { openPost(p, { thread: true }); return; }
-  window.history.pushState({}, '', channelURL(app.channel, p.root_id || p.id));
-  app.route = parse(location.href);
-  panel.open('thread', { channel: p.channel_id, root: p.root_id || p.id, reply: p.root_id ? p : null });
+  const open = threadViews().find(t => t.list.holdsPost(p));
+  if (open) { if (p.root_id) open.composer.replyTo(p); else { open.composer.cancel(); open.composer.focus(); } return; }
+  if (!app.stage) { openPost(p, { thread: true }); return; }
+  addressThread(p.root_id || p.id);
+  showThread(p.root_id || p.id, { channel: p.channel_id, reply: p.root_id ? p : null });
 };
 app.edit = p => {
-  const open = threadView(), composer = open && (panel.hasFocus() || !app.composer) && open.list.holdsPost(p) ? open.composer : app.composer;
+  const inUse = threadInUse(), open = [inUse, ...(app.composer ? [] : threadViews())].find(t => t && t.list.holdsPost(p));
+  const composer = open ? open.composer : app.composer;
   if (composer) composer.edit(p); else openPost(p);
 };
+// listOf is the list of messages above a composer.
+function listOf(composer) {
+  const t = threadViews().find(x => x.composer === composer);
+  if (t) return t.list;
+  const pane = app.stage && app.stage.panes.find(x => x.view.composer === composer);
+  return pane && pane.view.transcript ? pane.view.transcript.list : null;
+}
 // editLast edits my newest message, for the up arrow in an empty field.
 app.editLast = composer => {
-  const list = composer.root ? app.threadList : app.transcript && app.transcript.list;
+  const list = listOf(composer);
   const mine = list && [...list.posts].reverse().find(p => p.user_id === store.me && !p.delete_at && !p.kind && !p.pending);
   if (mine) composer.edit(mine);
   return !!mine;
 };
 app.updatePost = p => { for (const l of store.lists.values()) l.replace(p); };
-app.markUnreadFrom = p => { if (view && view.markUnread && app.transcript && app.transcript.list.holds(p.channel_id)) view.markUnread(p); };
+app.markUnreadFrom = p => {
+  for (const { view: v } of app.stage ? app.stage.panes : []) if (v.markUnread && v.transcript.list.holds(p.channel_id)) v.markUnread(p);
+};
 app.answer = (composer, html) => {
   const p = { id: 'answer:' + Date.now(), channel_id: composer.channel, root_id: composer.root, user: 'Mattermost', user_id: '', create_at: Date.now(), kind: 'ephemeral', text: '', html };
-  const list = composer.root ? app.threadList : app.transcript && app.transcript.list;
+  const list = listOf(composer);
   if (list) list.merge([p]);
 };
 // post is the one the keys work on: under the cursor of the panel or view that has the focus.
 app.post = () => {
-  const t = threadView();
-  if (t && panel.hasFocus()) return t.tr.current;
+  const t = threadInUse();
+  if (t) return t.tr.current;
   return app.transcript ? app.transcript.current : view && view.post ? view.post() : null;
 };
-app.postElement = () => { const t = threadView(); return t && panel.hasFocus() ? t.tr.element() : app.transcript && app.transcript.element(); };
+app.postElement = () => { const t = threadInUse(); return t ? t.tr.element() : app.transcript && app.transcript.element(); };
 app.pickReaction = async (p, at) => {
   const el = at && at.isConnected ? at : app.postElement(), name = await pickEmoji(el);
   if (name) await react(p, name, !(p.reactions || []).some(r => r.emoji === name && r.mine));
@@ -154,8 +213,10 @@ const glyphs = new Map();
 
 app.focusMain = () => { if (view && view.focus) view.focus(); };
 app.palette = openPalette;
+// pickPlace asks for the conversation of a new panel.
+app.pickPlace = onPick => openPalette('goto', '', { onPick });
 app.help = openHelp;
-Object.assign(app, { ui, bus, keys, prefs, panel, commands, openURL, channel: '', route: { name: '', params: {}, key: '' }, transcript: null, composer: null, threadList: null, showMuted: false });
+Object.assign(app, { ui, bus, keys, prefs, panel, commands, openURL, channel: '', route: { name: '', params: {}, key: '' }, transcript: null, composer: null, stage: null, showMuted: false });
 
 // ---- the shell
 function shell() {
@@ -220,8 +281,13 @@ function globalKeys() {
   k.bind('ctrl+b', () => nav.toggle(), 'show or hide the sidebar', { group: 'Everywhere' }).bind('mod+,', () => app.go('/settings'), 'settings', { ...g });
   k.act('focus_next', () => cycleFocus(1), { group: 'Everywhere' }).act('focus_prev', () => cycleFocus(-1), { group: 'Everywhere' });
 }
+// mainStops are the places tab stops at between the sidebar and the side panel: every panel on screen.
+function mainStops() {
+  if (!app.stage) return [[() => $('#main').contains(document.activeElement), app.focusMain]];
+  return app.stage.panes.map(p => [() => p.el.contains(document.activeElement), () => { app.stage.focusPane(p.key, false); if (p.view.transcript) p.view.transcript.el.focus(); else if (p.view.focus) p.view.focus(); }]);
+}
 function cycleFocus(d) {
-  const stops = [...(nav.isOpen() ? [[() => $('#side').contains(document.activeElement), nav.focus]] : []), [() => $('#main').contains(document.activeElement), () => (app.transcript ? app.transcript.el.focus() : app.focusMain())], ...(panel.kind ? [[panel.hasFocus, () => panel.focus()]] : [])];
+  const stops = [...(nav.isOpen() ? [[() => $('#side').contains(document.activeElement), nav.focus]] : []), ...mainStops(), ...(panel.kind ? [[panel.hasFocus, () => panel.focus()]] : [])];
   const at = Math.max(0, stops.findIndex(([has]) => has()));
   stops[(at + d + stops.length) % stops.length][1]();
 }
@@ -238,7 +304,11 @@ function onPost({ post, mentioned }) {
 function dropZone() {
   let depth = 0;
   const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-  const target = e => { const t = threadView(); return t && e.target.closest && e.target.closest('#panel') ? t.composer : app.composer; };
+  const target = e => {
+    const at = e.target.closest ? e.target : null, pane = at && at.closest('.pane');
+    if (at && at.closest('#panel') && panel.kind === 'thread') return panel.view.composer;
+    return (pane && app.stage && app.stage.pane(pane.dataset.key).view.composer) || app.composer;
+  };
   document.addEventListener('dragenter', e => { if (hasFiles(e) && app.composer) { depth++; document.body.classList.add('dropping'); } });
   document.addEventListener('dragleave', e => { if (hasFiles(e) && --depth <= 0) { depth = 0; document.body.classList.remove('dropping'); } });
   document.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
@@ -266,8 +336,10 @@ async function start() {
   const paintHints = () => { document.documentElement.dataset.btnKeys = prefs.get('btnkeys', 'show'); };
   paintHints();
   bus.on('prefs', paintHints);
+  layouts.init(session.layouts);
   panel.init();
   panel.register('thread', thread);
+  panel.register('file', filePane);
   registerPanels();
   registerRefs();
   registerCommands();
@@ -280,10 +352,12 @@ async function start() {
   bus.on('post', onPost);
   bus.on('dialog', interactiveDialog);
   bus.on('panel:closed', () => {
-    if (app.route.name === 'channel' && app.route.params.thread) { window.history.pushState({}, '', channelURL(app.channel)); app.route = parse(location.href); }
+    if (app.route.name === 'channel' && app.route.params.thread) addressThread('');
     app.focusMain();
   });
-  bus.on('sidebar', () => { if (app.route.name === 'channel' && !store.channel(app.channel)) app.go('/feed'); });
+  bus.on('sidebar', () => { if (app.route.name === 'channel' && !store.channel(app.route.params.id)) app.go('/feed'); });
+  bus.on('layout-refused', why => ui.toast(why, { kind: 'err' }));
+  bus.on('stages', () => queueMicrotask(() => { if (app.stage) paintTitle(); }));
   window.addEventListener('popstate', () => route());
   window.addEventListener('pagehide', prefs.flush);
   document.addEventListener('focusin', () => document.body.classList.toggle('panel-focus', panel.hasFocus()));

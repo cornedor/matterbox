@@ -10,7 +10,8 @@ import { app } from './ctx.js';
 import { expectDialog } from './dialogs.js';
 import { content } from './content.js';
 import { channelTitle, personAvatar, liveDot, statusDot, customStatus, emoji, permalink } from './channels.js';
-import { openFile, FILE_ICONS } from './preview.js';
+import { openFile, fileMenu, speed, FILE_ICONS } from './preview.js';
+import { linkCard } from './links.js';
 import { refChip } from './refchip.js';
 import { react } from './actions.js';
 
@@ -97,15 +98,12 @@ function extras(p, opts) {
   return [
     (p.previews || []).map(linkCard),
     (p.attachments || []).map(a => attachment(p, a)),
-    p.files && p.files.length > 0 && files(p.files),
+    p.files && p.files.length > 0 && files(p.files, p.channel_id),
     p.refs && p.refs.length > 0 && h('div.msg-refs', p.refs.map(refChip)),
     p.reactions && p.reactions.length > 0 && reactions(p),
     !opts.thread && !p.root_id && p.replies > 0 && h('button.msg-replies', { type: 'button', tabindex: -1, onclick: () => app.openThread(p) }, icon('message-circle'), plural(p.replies, 'reply')),
   ];
 }
-
-const linkCard = v => h('a.linkcard', { href: v.url, target: '_blank', rel: 'noopener noreferrer' },
-  v.site && h('span.linkcard-site', v.site), v.title && h('b', v.title), v.text && h('span.linkcard-text', v.text));
 
 function reactions(p) {
   return h('div.msg-reacts', p.reactions.map(r => h('button.react' + (r.mine ? '.mine' : ''), {
@@ -117,22 +115,31 @@ function reactions(p) {
 // ---- files
 // The largest a thumbnail gets, in pixels; look.css has the heights too, for pictures whose size is not known.
 const THUMBS = { small: [220, 160], normal: [460, 320], large: [720, 520] };
-export function files(list) {
-  return h('div.files', list.map(f => fileTile(f, list)));
+// files are the tiles of a message's files; channel is where it was sent, for a panel or a link to a moment.
+// What shows a picture comes first; the rest gets a row of its own below, so no small card floats beside a tall video.
+export function files(list, channel) {
+  const tiles = list.filter(isTile), cards = list.filter(f => !isTile(f)), tile = f => fileTile(f, list, channel);
+  return h('div.files', tiles.map(tile), cards.length > 0 && h('div.file-cards', cards.map(tile)));
 }
-function fileTile(f, all) {
-  const open = e => { e.preventDefault(); openFile(f, all); };
+const isTile = f => f.kind === 'video' || f.kind === 'model' || f.kind === 'image' && look.get('thumbs') !== 'off';
+function fileTile(f, all, channel) {
+  const open = e => { e.preventDefault(); openFile(f, all, { channel }); }, oncontextmenu = f.src ? null : e => fileMenu(e, f, all, channel);
   const url = f.src || '/api/files/' + f.id;
-  if (f.kind === 'image' && look.get('thumbs') !== 'off') {
+  if (f.kind === 'image' && isTile(f)) {
     const [maxW, maxH] = THUMBS[look.get('thumbs')];
     const scale = Math.min(1, maxW / (f.width || maxW), maxH / (f.height || maxH));
     const size = f.width ? { width: Math.round(f.width * scale) + 'px', aspectRatio: f.width + '/' + f.height } : {};
-    return h('a.file-img', { href: url, onclick: open, title: f.name, tabindex: -1 }, h('img', { src: f.preview && !/gif/.test(f.mime) ? url + '/preview' : url, alt: f.name, loading: 'lazy', style: size }));
+    return h('a.file-img', { href: url, onclick: open, oncontextmenu, title: f.name, tabindex: -1 }, h('img', { src: f.preview && !/gif/.test(f.mime) ? url + '/preview' : url, alt: f.name, loading: 'lazy', style: size }));
   }
-  if (f.kind === 'video') return h('figure.file-media', h('video', { src: url, controls: true, preload: 'metadata', style: f.width ? { aspectRatio: f.width + '/' + f.height } : {} }), h('figcaption', f.name));
+  if (f.kind === 'video') {
+    const el = h('video', { src: url, controls: true, preload: 'metadata', style: f.width ? { aspectRatio: f.width + '/' + f.height } : {} });
+    el.defaultPlaybackRate = el.playbackRate = speed();
+    const large = () => { const isPaused = el.paused && el.currentTime > 0; el.pause(); openFile(f, all, { channel, time: el.currentTime, isPaused, from: el }); };
+    return h('figure.file-media', { oncontextmenu }, h('div.file-video', el, h('button.btn.sq.file-large', { type: 'button', tabindex: -1, title: 'Open large', 'aria-label': 'Open large', onclick: large }, icon('maximize-2'))), h('figcaption', f.name));
+  }
   if (f.kind === 'audio') return h('figure.file-media', h('audio', { src: url, controls: true, preload: 'metadata' }), h('figcaption', f.name));
   const model = f.kind === 'model';
-  return h('div.file-card' + (model ? '.model' : ''),
+  return h('div.file-card' + (model ? '.model' : ''), { oncontextmenu },
     model && h('a', { href: url, onclick: open, tabindex: -1 }, h('img', { src: url + '/model', alt: '', loading: 'lazy' })),
     h('a.file-open', { href: url, onclick: open, tabindex: -1 }, icon(FILE_ICONS[f.kind] || 'file'), h('span.file-name', f.name), h('span.file-size', bytes(f.size))),
     h('a.btn.ghost.sq', { href: url + '?download=1', download: f.name, title: 'Download', 'aria-label': 'Download ' + f.name, tabindex: -1 }, icon('download')));

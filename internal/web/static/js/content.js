@@ -5,6 +5,8 @@ import { icon } from './lib/icons.js';
 import { app } from './ctx.js';
 import { store } from './store.js';
 import { openNamed, openPostID } from './channels.js';
+import { openMoment } from './preview.js';
+import { refMenu } from './refchip.js';
 
 // content is the HTML in a .md box; every code block gets its language and a copy button.
 export function content(html, tag = 'div.md') {
@@ -19,6 +21,7 @@ export function content(html, tag = 'div.md') {
     fx.append(run);
   }
   for (const fx of el.querySelectorAll('.fx-spoiler, .fx-copy')) Object.assign(fx, { tabIndex: 0, role: 'button', title: fx.classList.contains('fx-copy') ? 'Click to copy' : 'Click to reveal' });
+  for (const tex of el.querySelectorAll('.tex')) Object.assign(tex, { tabIndex: 0, role: 'button', title: 'Click to copy the LaTeX' });
   return el;
 }
 
@@ -47,11 +50,13 @@ const CLICKS = [
   ['.code-copy', el => copyText(el.closest('.code').querySelector('code').textContent, 'Code copied')],
   ['.fx-spoiler:not(.open)', el => el.classList.add('open')],
   ['.fx-copy', el => copyText(el.textContent, 'Copied “' + el.textContent + '”')],
+  ['.tex', el => copyText(el.dataset.tex, 'LaTeX copied')],
   ['a.mention', el => app.panel.open('profile', { user: el.dataset.user }, { stack: app.panel.hasFocus() })],
   ['a.chanlink', el => openNamed(el.dataset.channel, teamSlug())],
   ['a.hashtag', el => app.go('/search?q=' + encodeURIComponent('#' + el.dataset.tag))],
-  ['a.ref[data-jira]', el => app.panel.open('jira', { key: el.dataset.jira }, { stack: app.panel.hasFocus() })],
+  ['a.ref[data-jira]', el => app.openRef(jiraRef(el))],
 ];
+const jiraRef = el => ({ kind: 'jira', key: el.dataset.jira, label: el.dataset.jira, url: el.href });
 function teamSlug() {
   const c = store.channel(app.channel), t = store.tabs.find(x => c && x.id === c.team_id) || store.tabs.find(x => x.kind === 'team');
   return t ? t.slug : '';
@@ -64,9 +69,10 @@ export function initContent() {
     try {
       if (hit) { e.preventDefault(); await hit[1](hit[0]); return; }
       const id = permalinkOf(e);
-      if (id) { e.preventDefault(); await openPostID(id); }
+      if (id) { const { hash } = new URL(e.target.closest('a[href]').href); e.preventDefault(); openMoment(await openPostID(id), hash); }
     } catch (err) { app.ui.errToast(err); }
   });
+  document.addEventListener('contextmenu', e => { const el = e.target.closest && e.target.closest('a.ref[data-jira]'); if (el) refMenu(e, jiraRef(el)); }, true);
   // An <a> without href gets no key of its own.
-  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches && e.target.matches('.fx-spoiler, .fx-copy')) e.target.click(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches && e.target.matches('.fx-spoiler, .fx-copy, .tex')) e.target.click(); });
 }

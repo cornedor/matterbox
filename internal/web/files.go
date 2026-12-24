@@ -24,6 +24,7 @@ import (
 
 const (
 	fileCacheBytes = 256 << 20
+	maxCached      = fileCacheBytes / 4 // a larger file is passed on instead
 	maxUpload      = 100 << 20
 	modelPixels    = 1000
 	fileCaching    = "private, max-age=31536000, immutable" // a file id never changes content
@@ -112,11 +113,6 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, err)
 		return
 	}
-	data, err := s.fileBytes(r, id)
-	if err != nil {
-		s.refuse(w, r, err)
-		return
-	}
 	ct, disposition := "application/octet-stream", "attachment"
 	if r.URL.Query().Get("download") == "" {
 		switch fileKind(info) {
@@ -135,7 +131,37 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 		// A sandboxed document can't load the browser's PDF viewer.
 		h.Set("Content-Security-Policy", "default-src 'none'; object-src 'self'; plugin-types application/pdf; style-src 'unsafe-inline'")
 	}
+	if info.Size > maxCached {
+		s.passFile(w, r, id)
+		return
+	}
+	data, err := s.fileBytes(r, id)
+	if err != nil {
+		s.refuse(w, r, err)
+		return
+	}
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+}
+
+// passFile passes a file on from Mattermost as it comes in, for one too large
+// to keep in memory. A video asks for the part it plays, and gets only that.
+func (s *Server) passFile(w http.ResponseWriter, r *http.Request, id string) {
+	resp, err := s.client.OpenFile(r.Context(), id, r.Header.Get("Range"))
+	if err != nil {
+		s.refuse(w, r, err)
+		return
+	}
+	defer resp.Body.Close()
+	h := w.Header()
+	for _, name := range []string{"Accept-Ranges", "Content-Range", "Content-Length"} {
+		if v := resp.Header.Get(name); v != "" {
+			h.Set(name, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	if _, err := io.Copy(w, resp.Body); err != nil && r.Context().Err() == nil {
+		s.log.Warn("pass a file on", "file", id, "error", err)
+	}
 }
 
 func (s *Server) fileBytes(r *http.Request, id string) ([]byte, error) {
@@ -272,7 +298,7 @@ func (c *fileCache) get(key string, load func() ([]byte, error)) ([]byte, error)
 	}
 	c.mu.Unlock()
 	data, err := load()
-	if err != nil || len(data) > fileCacheBytes/4 {
+	if err != nil || len(data) > maxCached {
 		return data, err
 	}
 	c.mu.Lock()

@@ -58,3 +58,4 @@
 .messenger .lk-mini i { height: .857rem; border-radius: .429rem; } .messenger .lk-mini i::before { top: .071rem; } .messenger .lk-mini .me { align-self: flex-end; margin: 0; background: var(--accent); } .messenger .lk-mini .me::before { display: none; }
 .reader .lk-mini { padding: 0 22%; gap: .5rem; } .reader .lk-mini i { width: 88%; } .reader .lk-mini i::before { border-radius: 28%; }
 @media (max-width: 700px) { .lk-preview { position: static; } .st-live .st-row { scroll-margin-top: 0; } }
+.st-row .st-site { flex: none; width: 15rem; max-width: 50%; }

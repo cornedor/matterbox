@@ -906,7 +906,7 @@ channel name, which is never sent.
 `channel_mute`, `channel_unmute`, `copy_channel_link`, `copy_message_link`,
 `create_channel`, `debug_copy_channel_id`, `debug_copy_message_id`,
 `debug_key_inspector`, `feed_hide_muted`, `feed_mark_all_read`,
-`feed_show_muted`, `gorillas`, `gorillas_hotseat`, `image_click`,
+`feed_show_muted`, `gorillas`, `gorillas_hotseat`, `group_name`, `image_click`,
 `index_channel`, `join_channel`, `keys`, `kurve`, `kurve_hotseat`,
 `mark_unread_post`, `message_stats`, `rejoin_game`, `saved_messages`,
 `sidebar_all_channels`, `sidebar_unread_channels`, `start_group_dm`,

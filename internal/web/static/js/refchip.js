@@ -2,7 +2,10 @@
 import { h } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import api from './lib/api.js';
+import { ctxMenu } from './lib/ctxmenu.js';
 import { app } from './ctx.js';
+import { copyText } from './content.js';
+import { refPanel, split } from './stage.js';
 
 const CACHE_MS = 60000;
 const seen = new Map(); // api path → {at, data}
@@ -38,8 +41,18 @@ async function fill(el) {
   } catch (e) { el.title = e.message; }
 }
 
+// refMenu is the right-click menu of a ticket or merge request.
+export function refMenu(e, r) {
+  e.preventDefault();
+  e.stopPropagation();
+  ctxMenu([
+    { label: 'Open', run: () => app.openRef(r) }, { label: 'Open in split', run: () => split(refPanel(r)).catch(app.ui.errToast) },
+    ...(r.url ? ['-', { label: 'Open in a new tab', run: () => app.openURL(r.url) }, { label: 'Copy link', run: () => copyText(r.url, 'Link copied') }] : []),
+  ], e.clientX, e.clientY);
+}
+
 export function refChip(r) {
-  const el = h('button.refchip', { type: 'button', tabindex: -1, onclick: () => app.openRef(r) }, icon(r.kind === 'jira' ? 'ticket' : 'git-pull-request'), h('span.ref-key', r.label));
+  const el = h('button.refchip', { type: 'button', tabindex: -1, onclick: () => app.openRef(r), oncontextmenu: e => refMenu(e, r) }, icon(r.kind === 'jira' ? 'ticket' : 'git-pull-request'), h('span.ref-key', r.label));
   el.ref = r;
   if (r.auto) watcher.observe(el);
   return el;

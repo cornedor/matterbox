@@ -126,6 +126,7 @@ type linkPreview struct {
 	Site  string `json:"site,omitempty"`
 	Title string `json:"title,omitempty"`
 	Text  string `json:"text,omitempty"`
+	Image string `json:"image,omitempty"`
 }
 
 // refView is a Jira issue or a merge request a message names.
@@ -205,7 +206,7 @@ func (s *Server) buildView(p *model.Post) postView {
 			v.Files = append(v.Files, toFileView(f))
 		}
 		v.Reactions = s.reactions(p.Metadata.Reactions)
-		v.Previews = previews(p.Metadata.Embeds)
+		v.Previews = s.previews(p.Metadata.Embeds)
 		if pr := p.Metadata.Priority; pr != nil && pr.Priority != nil {
 			v.Priority = *pr.Priority
 		}
@@ -327,22 +328,34 @@ func hexColor(c string) string {
 	return c
 }
 
-func previews(embeds []*model.PostEmbed) []linkPreview {
+// previews are the cards of the links in a message. A ticket or merge request
+// has its chip, which says more.
+func (s *Server) previews(embeds []*model.PostEmbed) []linkPreview {
 	var out []linkPreview
 	for _, e := range embeds {
-		if e == nil || e.Type != model.PostEmbedOpengraph || webURL(e.URL) == "" || e.Data == nil {
+		if e == nil || e.Type != model.PostEmbedOpengraph || webURL(e.URL) == "" || e.Data == nil || len(s.refs(e.URL)) > 0 {
 			continue
 		}
 		var og struct {
 			SiteName    string `json:"site_name"`
 			Title       string `json:"title"`
 			Description string `json:"description"`
+			Images      []struct {
+				URL       string `json:"url"`
+				SecureURL string `json:"secure_url"`
+			} `json:"images"`
 		}
 		b, err := json.Marshal(e.Data)
 		if err != nil || json.Unmarshal(b, &og) != nil || og.Title == "" {
 			continue
 		}
-		out = append(out, linkPreview{URL: e.URL, Site: safeterm.Line(og.SiteName), Title: safeterm.Line(og.Title), Text: safeterm.Text(og.Description)})
+		v := linkPreview{URL: e.URL, Site: safeterm.Line(og.SiteName), Title: safeterm.Line(og.Title), Text: safeterm.Text(og.Description)}
+		for _, img := range og.Images {
+			if v.Image = cmp.Or(imageURL(img.SecureURL), imageURL(img.URL)); v.Image != "" {
+				break
+			}
+		}
+		out = append(out, v)
 	}
 	return out
 }

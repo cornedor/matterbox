@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -667,6 +668,21 @@ func (c *Client) DownloadFile(ctx context.Context, fileID string) ([]byte, error
 		return nil, fmt.Errorf("download file: %w", err)
 	}
 	return b, nil
+}
+
+// OpenFile starts the download of a file without holding it in memory. ranges
+// is a Range header, "" for the whole file; the server answers 206 to one. The
+// caller closes the body.
+func (c *Client) OpenFile(ctx context.Context, fileID, ranges string) (*http.Response, error) {
+	headers := map[string]string{}
+	if ranges != "" {
+		headers["Range"] = ranges
+	}
+	resp, err := c.c.DoAPIRequestWithHeaders(ctx, http.MethodGet, "/files/"+url.PathEscape(fileID), "", headers)
+	if err != nil {
+		return nil, fmt.Errorf("open file: %w", err)
+	}
+	return resp, nil
 }
 
 // DownloadFilePreview returns the server-generated preview rendition of an

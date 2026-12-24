@@ -98,7 +98,7 @@ func (s *Server) searchPrefix(r *http.Request) (any, error) {
 	case model.ChannelTypeDirect:
 		in = cmp.Or(h.people[h.partnerID(ch)].Username, h.me.Username)
 	case model.ChannelTypeGroup:
-		in = ch.DisplayName
+		in = ui.GroupName(ch, h.me.Username, h.groupNames)
 	}
 	prefix := "in:" + ui.QuoteModifier(in) + " "
 	for _, t := range h.teams {
