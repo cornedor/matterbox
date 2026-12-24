@@ -12,6 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"matterbox/internal/jira"
+	"matterbox/internal/safeterm"
 )
 
 // jiraAssigneeDebounce delays the assignable-user search after a keystroke so
@@ -226,11 +227,11 @@ func (m *Model) openJiraReplyPicker() {
 
 // commentPickerLabel is a one-line "Author: snippet" used in the reply picker.
 func commentPickerLabel(c jira.Comment) string {
-	author := c.Author
+	author := safeterm.Line(c.Author)
 	if author == "" {
 		author = "Unknown"
 	}
-	snippet := strings.Join(strings.Fields(c.Body), " ")
+	snippet := safeterm.Line(strings.Join(strings.Fields(c.Body), " "))
 	const max = 60
 	if r := []rune(snippet); len(r) > max {
 		snippet = string(r[:max]) + "…"

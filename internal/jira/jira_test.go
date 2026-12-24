@@ -2,7 +2,6 @@ package jira
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,80 +9,12 @@ import (
 	"testing"
 )
 
-func TestADFToMarkdown(t *testing.T) {
-	tests := []struct {
-		name string
-		adf  string
-		want string
-	}{
-		{
-			name: "nil description",
-			adf:  `null`,
-			want: "",
-		},
-		{
-			name: "paragraph with marks",
-			adf: `{"type":"doc","content":[
-				{"type":"paragraph","content":[
-					{"type":"text","text":"Hello "},
-					{"type":"text","text":"bold","marks":[{"type":"strong"}]},
-					{"type":"text","text":" and "},
-					{"type":"text","text":"code","marks":[{"type":"code"}]}
-				]}
-			]}`,
-			want: "Hello **bold** and `code`",
-		},
-		{
-			name: "link mark",
-			adf: `{"type":"doc","content":[
-				{"type":"paragraph","content":[
-					{"type":"text","text":"site","marks":[{"type":"link","attrs":{"href":"https://x.test"}}]}
-				]}
-			]}`,
-			want: "[site](https://x.test)",
-		},
-		{
-			name: "heading and bullet list",
-			adf: `{"type":"doc","content":[
-				{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Title"}]},
-				{"type":"bulletList","content":[
-					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"one"}]}]},
-					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"two"}]}]}
-				]}
-			]}`,
-			want: "## Title\n\n- one\n- two",
-		},
-		{
-			name: "code block keeps verbatim",
-			adf: `{"type":"doc","content":[
-				{"type":"codeBlock","attrs":{"language":"go"},"content":[{"type":"text","text":"a := 1"}]}
-			]}`,
-			want: "```go\na := 1\n```",
-		},
-		{
-			name: "unknown block degrades to text",
-			adf: `{"type":"doc","content":[
-				{"type":"panel","content":[{"type":"paragraph","content":[{"type":"text","text":"note"}]}]}
-			]}`,
-			want: "note",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := adfToMarkdown(json.RawMessage(tt.adf))
-			if got != tt.want {
-				t.Errorf("adfToMarkdown()\n got: %q\nwant: %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestGetParsesIssue(t *testing.T) {
 	const body = `{
 		"key": "ABC-123",
 		"fields": {
 			"summary": "Fix the thing",
-			"description": {"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"do it"}]}]},
+			"description": {"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"do it, "},{"type":"status","attrs":{"text":"soon","color":"red"}}]}]},
 			"labels": ["backend","urgent"],
 			"updated": "2026-06-15T09:41:00.000+0200",
 			"status": {"name": "In Progress"},
@@ -127,7 +58,8 @@ func TestGetParsesIssue(t *testing.T) {
 	if iss.Assignee != "Ada Lovelace" || iss.Reporter != "Alan Turing" {
 		t.Errorf("people = %q / %q", iss.Assignee, iss.Reporter)
 	}
-	if iss.Description != "do it" {
+	// Without a tag: the markdown renderers here know none.
+	if iss.Description != "do it, SOON" {
 		t.Errorf("description = %q", iss.Description)
 	}
 	if iss.Updated.IsZero() {
@@ -638,14 +570,16 @@ func TestAddCommentPostsAndInvalidates(t *testing.T) {
 	if _, err := c.Get(context.Background(), "ABC-1"); err != nil { // prime the cache
 		t.Fatal(err)
 	}
-	if err := c.AddComment(context.Background(), "ABC-1", "looks good", nil); err != nil {
+	if err := c.AddComment(context.Background(), "ABC-1", "looks good :tada:", &Mention{AccountID: "a1", DisplayName: "Ada"}); err != nil {
 		t.Fatal(err)
 	}
 	if gotMethod != http.MethodPost || gotPath != "/rest/api/3/issue/ABC-1/comment" {
 		t.Errorf("request = %s %s", gotMethod, gotPath)
 	}
-	if !strings.Contains(gotBody, `"type":"doc"`) || !strings.Contains(gotBody, `"looks good"`) {
-		t.Errorf("body = %q", gotBody)
+	for _, want := range []string{`"type":"doc"`, `"looks good "`, `"id":"a1"`, `"type":"mention"`, `"shortName":":tada:"`} {
+		if !strings.Contains(gotBody, want) {
+			t.Errorf("no %s in the body %s", want, gotBody)
+		}
 	}
 	// Posting a comment must drop the cached copy so the next Get refetches.
 	if _, err := c.Get(context.Background(), "ABC-1"); err != nil {
@@ -654,46 +588,4 @@ func TestAddCommentPostsAndInvalidates(t *testing.T) {
 	if issueCalls != 2 {
 		t.Errorf("expected refetch after comment, got %d issue calls", issueCalls)
 	}
-}
-
-func TestTextToADF(t *testing.T) {
-	t.Run("paragraphs and hardBreaks", func(t *testing.T) {
-		doc := textToADF("line one\nline two\n\nsecond para", nil)
-		raw, _ := json.Marshal(doc)
-		s := string(raw)
-		if !strings.Contains(s, `"type":"doc"`) || !strings.Contains(s, `"version":1`) {
-			t.Errorf("doc shape = %s", s)
-		}
-		if !strings.Contains(s, `"hardBreak"`) {
-			t.Errorf("expected a hardBreak between lines: %s", s)
-		}
-		if !strings.Contains(s, `"line one"`) || !strings.Contains(s, `"second para"`) {
-			t.Errorf("missing text: %s", s)
-		}
-	})
-
-	t.Run("blockquote", func(t *testing.T) {
-		doc := textToADF("> quoted line\n\nmy reply", nil)
-		raw, _ := json.Marshal(doc)
-		s := string(raw)
-		if !strings.Contains(s, `"type":"blockquote"`) {
-			t.Errorf("expected a blockquote: %s", s)
-		}
-		if !strings.Contains(s, `"quoted line"`) || !strings.Contains(s, `"my reply"`) {
-			t.Errorf("missing text: %s", s)
-		}
-	})
-
-	t.Run("mention prepended to first paragraph", func(t *testing.T) {
-		doc := textToADF("> quoted\n\nthanks", &Mention{AccountID: "a1", DisplayName: "Ada"})
-		raw, _ := json.Marshal(doc)
-		s := string(raw)
-		if !strings.Contains(s, `"type":"mention"`) || !strings.Contains(s, `"id":"a1"`) || !strings.Contains(s, `"@Ada"`) {
-			t.Errorf("expected a mention node: %s", s)
-		}
-		// The mention must lead the reply paragraph, not sit inside the quote.
-		if i, j := strings.Index(s, `"blockquote"`), strings.Index(s, `"mention"`); i < 0 || j < 0 || j < i {
-			t.Errorf("mention should follow the blockquote: %s", s)
-		}
-	})
 }
