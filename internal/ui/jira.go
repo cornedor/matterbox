@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"matterbox/internal/jira"
+	"matterbox/internal/safeterm"
 )
 
 // Jira-specific half of the reference panel: fetching an issue and rendering it.
@@ -71,7 +72,7 @@ func (m *Model) renderJiraIssue(iss *jira.Issue, width int) string {
 	}
 	b.WriteString(header + "\n")
 	if iss.Summary != "" {
-		b.WriteString(titleStyle.Render(iss.Summary) + "\n")
+		b.WriteString(titleStyle.Render(safeterm.Line(iss.Summary)) + "\n")
 	}
 	b.WriteString("\n")
 
