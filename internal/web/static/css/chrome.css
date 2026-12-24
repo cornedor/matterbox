@@ -71,7 +71,10 @@ body.no-side #side, body.no-side #splitter { display: none; }
 .vb-title { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .vb-title .dim { font-weight: 400; }
 .chan-name { flex: none; max-width: 60%; display: inline-flex; align-items: center; gap: .5rem; height: 2rem; margin-left: -.429rem; padding: 0 .429rem; font: inherit; font-weight: 700; color: var(--fg); background: none; border: 0; border-radius: var(--radius); cursor: pointer; }
 .chan-name:hover { background: var(--bg-3); } .chan-name::after { content: ""; flex: none; width: .357rem; height: .357rem; border: solid var(--fg-3); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
-.chan-about { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: .357rem; overflow: hidden; color: var(--fg-2); font-size: .929rem; } .chan-about .md, .chan-about .md p { display: inline; margin: 0; } .chan-about > * { flex: none; }
+.chan-about { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: .357rem; overflow: hidden; color: var(--fg-2); font-size: .929rem; } .chan-about { max-height: 2rem; white-space: nowrap; } .chan-about .md, .chan-about .md :is(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote) { display: inline; margin: 0; padding: 0; border: 0; font-size: inherit; } .chan-about .md br { display: none; }
+.info-head.md img:not(.emoji) { max-height: 9rem; }
+/* A picture in a channel's header is as high as the line; the channel's info has it in full. */
+.chan-about .md img:not(.emoji) { height: 1.571rem; width: auto; max-width: 5rem; object-fit: cover; vertical-align: middle; cursor: pointer; } .chan-about > * { flex: none; }
 
 /* ---- side panel */
 #panel { width: var(--panel-w, 40%); min-width: 22rem; max-width: 75vw; flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); --ring: var(--page); background: var(--page); position: relative; }

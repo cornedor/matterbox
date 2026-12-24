@@ -108,11 +108,17 @@ export function mountChannel({ id, post, reply, thread }, host, bar, pane) {
   function onBlur() { if (!hasUnread() && list.last && tr.stuck) tr.newFrom = list.last.create_at; }
 
   // ---- the bar above
+  // heading is the channel's header on one line. Its pictures are small there, and a click shows them in the info.
+  function heading(html) {
+    const el = content(html, 'span.md');
+    for (const img of el.querySelectorAll('img:not(.emoji)')) if (!img.closest('a')) Object.assign(img, { title: img.alt || 'Show the header', onclick: () => app.panel.open('info', { channel: id }) });
+    return el;
+  }
   function paintBar() {
     const x = store.channel(id);
     if (!x) return;
     const person = x.partner && store.person(x.partner);
-    const about = person ? [statusDot(person.status), h('span', statusName(person.status)), person.name && h('span', '· ' + person.name), person.custom && person.custom.text && h('span', '· ' + person.custom.text)] : x.header ? content(x.header, 'span.md') : x.purpose;
+    const about = person ? [statusDot(person.status), h('span', statusName(person.status)), person.name && h('span', '· ' + person.name), person.custom && person.custom.text && h('span', '· ' + person.custom.text)] : x.header ? heading(x.header) : x.purpose;
     const tool = (name, title, run) => h('button.btn.ghost.sq', { type: 'button', title, 'aria-label': title, onclick: run }, icon(name));
     bar.replaceChildren(h('button.chan-name', { type: 'button', title: 'Channel menu', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); ctxMenu(channelMenu(id), r.left, r.bottom + 4); } },
       person ? personAvatar(person, 22) : channelIcon(x), channelLabel(x)),
