@@ -6,7 +6,7 @@
 .pane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; } .pane-body > .chan { flex: 1; min-height: 0; height: auto; }
 
 /* ---- a panel's header; the one in use has its name lit and a line under it */
-.pane-head { position: relative; flex: none; display: flex; align-items: center; gap: .143rem; height: var(--bar-h); padding: 0 var(--pad) 0 calc(var(--pad) * 1.5); border-bottom: 1px solid var(--border); white-space: nowrap; user-select: none; }
+.pane-head { position: relative; flex: none; display: flex; align-items: center; gap: .143rem; height: var(--bar-h); padding: 0 var(--pad) 0 calc(var(--pad) * 1.5); border-bottom: 1px solid var(--border); white-space: nowrap; -webkit-user-select: none; user-select: none; }
 .pane-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--pad); } .pane-bar > .spacer { flex: 1 1 0; } .pane-bar > .btn, .pane-bar > .chip { flex: none; } .pane-tools { flex: none; display: flex; }
 .pane-grip { display: flex; margin-left: calc(var(--pad) * -1); padding: .286rem .143rem; color: var(--fg-3); opacity: .6; } .pane-head:hover .pane-grip { opacity: 1; }
 .stage:not(.alone, .tabs) .pane-head { cursor: grab; } .stage:not(.alone) .pane.on .pane-head { box-shadow: inset 0 -2px 0 var(--accent); } .stage:not(.alone) .pane:not(.on) .pane-bar { opacity: .75; }
@@ -22,7 +22,7 @@
 .stage.tabs { flex-direction: column-reverse; } .tabs .st-strip { flex-direction: row; width: auto; padding: .286rem var(--pad); overflow: auto hidden; border-left: 0; border-bottom: 1px solid var(--border); } .tabs .st-tab { flex-direction: row; max-width: 11rem; padding: .357rem .714rem; } .tabs .st-tab-name { writing-mode: horizontal-tb; } .tabs .st-tab.on { background: var(--accent-bg); color: var(--fg); }
 
 /* ---- dragging and resizing: nothing under the pointer may take it, least of all a PDF */
-body:is(.dragging, .sizing) { user-select: none; } body:is(.dragging, .sizing) iframe, body.sizing .pane-body, body.dragging #toasts * { pointer-events: none; } body.dragging, body.dragging * { cursor: grabbing !important; } body.no-drop, body.no-drop * { cursor: no-drop !important; } body.sizing-side * { cursor: col-resize !important; } body.sizing-down * { cursor: row-resize !important; }
+body:is(.dragging, .sizing) { -webkit-user-select: none; user-select: none; } body:is(.dragging, .sizing) iframe, body.sizing .pane-body, body.dragging #toasts * { pointer-events: none; } body.dragging, body.dragging * { cursor: grabbing !important; } body.no-drop, body.no-drop * { cursor: no-drop !important; } body.sizing-side * { cursor: col-resize !important; } body.sizing-down * { cursor: row-resize !important; }
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 210; max-width: 18rem; padding: .357rem .714rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; font-weight: 600; color: var(--fg); background: var(--bg-2); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: var(--shadow); }
 .drag-to { position: fixed; z-index: 205; display: flex; align-items: center; justify-content: center; pointer-events: none; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); border: 2px solid var(--accent); border-radius: var(--radius); } .drag-to[hidden] { display: none; } .drag-to span { padding: .286rem .714rem; border-radius: var(--radius-pill); background: var(--bg-2); } .drag-to.row span { display: none; } body.no-drop .drag-to { border-color: var(--fg-3); background: none; }
 

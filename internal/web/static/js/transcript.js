@@ -18,14 +18,15 @@ import { ACTIONS, allowed, run, postMenu, labelOf } from './actions.js';
 const SIDE = 60, ROW_MIN = 20;
 // ROW is about how high a row is. A conversation opens with a screen of them, and has the rest a moment later.
 const ROW = 36;
-const NEAR = 700, BOTTOM = 40, FLASH_MS = 1600, MAX_DEPTH = 6;
+const NEAR = 700, BOTTOM = 40, FLASH_MS = 1600, SETTLE_MS = 500, SETTLES = 5, MAX_DEPTH = 6;
 const TOOLS = ['react', 'reply_in_thread', 'edit_post'];
 
 export class Transcript {
   constructor(list, { thread = false, onSeen } = {}) {
-    Object.assign(this, { list, thread, onSeen, cursor: '', top: 0, rows: new Map(), expanded: new Set(), folded: new Set(), stuck: true, newFrom: 0, roots: new Map(), tools: null, folds: new Map(), held: null, isBrief: true, isShifting: false, span: null, above: false, below: false });
+    Object.assign(this, { list, thread, onSeen, cursor: '', top: 0, rows: new Map(), expanded: new Set(), folded: new Set(), stuck: true, newFrom: 0, roots: new Map(), tools: null, folds: new Map(), held: null, isBrief: true, isShifting: false, span: null, above: false, below: false, sent: 0, moved: 0, pushes: 0 });
     this.inner = h('div.tr-in');
     this.el = h('div.tr', { tabindex: -1, role: 'log', 'aria-label': thread ? 'Thread' : 'Messages', onscroll: () => this.onScroll(), onclick: e => this.onClick(e), oncontextmenu: e => this.onMenu(e), onpointerover: e => this.onHover(e), ondblclick: e => this.onDouble(e) }, this.inner);
+    for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) this.el.addEventListener(type, () => { this.moved = performance.now(); }, { passive: true });
     this.paint = frame(() => this.render());
     list.watched = this.paint;
     this.resize = new ResizeObserver(() => { if (this.stuck) this.toBottom(); });
@@ -257,13 +258,20 @@ export class Transcript {
   // ---- scrolling
   get atBottom() { const e = this.el; return e.scrollHeight - e.scrollTop - e.clientHeight < BOTTOM; }
   // bottom goes to the last message that is loaded.
-  bottom() { if (this.below) { this.stuck = true; this.render(); } else this.toBottom(); }
-  toBottom() { this.el.scrollTop = this.el.scrollHeight; this.top = this.el.scrollTop; }
+  bottom() { this.moved = 0; if (this.below) { this.stuck = true; this.render(); } else this.toBottom(); }
+  toBottom() { this.el.scrollTop = this.el.scrollHeight; this.top = this.el.scrollTop; this.sent = performance.now(); }
+  // isPushed tells whether the browser moved up by itself, right after it was sent to the bottom: WebKit may still carry out
+  // an earlier scroll then. Someone who scrolls uses the wheel, a finger, a key or the scrollbar.
+  isPushed() {
+    const now = performance.now();
+    if (this.el.scrollTop >= this.top) this.pushes = 0;
+    return this.el.scrollTop < this.top && now - this.sent < SETTLE_MS && !(now - this.moved < SETTLE_MS) && ++this.pushes <= SETTLES;
+  }
   onScroll(isDrawn = false) {
     if (this.gone) return;
     // Only going up is scrolling away from the bottom. This event comes a moment after the scroll, and by then a picture may
     // have loaded, or the field below may have grown.
-    if (this.stuck && (this.height !== this.el.clientHeight || this.el.scrollTop >= this.top)) { this.height = this.el.clientHeight; this.toBottom(); }
+    if (this.stuck && (this.height !== this.el.clientHeight || this.el.scrollTop >= this.top || this.isPushed())) { this.height = this.el.clientHeight; this.toBottom(); }
     this.top = this.el.scrollTop;
     this.stuck = this.atBottom && !this.below && !this.list.moreAfter;
     this.list.scrolledUp = !this.stuck;
@@ -347,6 +355,7 @@ export class Transcript {
   }
   select(id, block = 'nearest') {
     this.draw(id);
+    this.moved = performance.now();
     this.cursor = id;
     this.mark();
     const r = this.rows.get(id);
@@ -365,6 +374,7 @@ export class Transcript {
     return [...ids].reverse().find(id => this.rows.get(id) && this.rows.get(id).el.getBoundingClientRect().bottom <= bottom + 2) || ids[ids.length - 1];
   }
   page(d) {
+    this.moved = performance.now();
     this.el.scrollBy({ top: d * this.el.clientHeight * 0.85 });
     const r = this.el.getBoundingClientRect();
     const seen = this.ids().filter(id => { if (!this.rows.has(id)) return false; const b = this.rows.get(id).el.getBoundingClientRect(); return b.top >= r.top - 2 && b.bottom <= r.bottom + 2; });

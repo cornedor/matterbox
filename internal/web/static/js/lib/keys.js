@@ -113,6 +113,15 @@ document.addEventListener('keydown', e => {
   b.fn(e);
 }, true);
 
+// WebKitGTK leaves undo in a field to the program around it, and not every program does it.
+const ua = navigator.userAgent, isWebKitGTK = /AppleWebKit/.test(ua) && /Linux/.test(ua) && !/Chrome|Android/.test(ua);
+if (isWebKitGTK) document.addEventListener('keydown', e => {
+  const what = { 'ctrl+z': 'undo', 'ctrl+Z': 'redo', 'ctrl+y': 'redo' }[keyOf(e)];
+  if (!what || e.defaultPrevented || !inField(e.target)) return;
+  e.preventDefault();
+  document.execCommand(what);
+});
+
 export const keys = {
   scope,
   onChange: fn => { listeners.add(fn); return () => listeners.delete(fn); },
