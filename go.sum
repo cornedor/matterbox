@@ -72,8 +72,8 @@ github.com/clipperhouse/displaywidth v0.11.0/go.mod h1:bkrFNkf81G8HyVqmKGxsPufD3
 github.com/clipperhouse/uax29/v2 v2.7.0 h1:+gs4oBZ2gPfVrKPthwbMzWZDaAFPGYK72F0NJv2v7Vk=
 github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
 github.com/coreos/go-systemd v0.0.0-20181012123002-c6f51f82210d/go.mod h1:F5haX7vjVVG0kc13fIWeqUViNPyEJxv/OmvnBo0Yme4=
-github.com/cornedor/adf v0.2.0 h1:BORw9TGCatxoe8MqHoRoLNIGL2w2dOBhfLJJklxEOpM=
-github.com/cornedor/adf v0.2.0/go.mod h1:+ewdIN+znHKty0QvorpUla7SyTRW0I7pUNLG/pduFSk=
+github.com/cornedor/adf v0.3.0 h1:9ukNo7TNdeowgDFeMv9VZuUnxvgT8uo5wujcFn9wnBk=
+github.com/cornedor/adf v0.3.0/go.mod h1:+ewdIN+znHKty0QvorpUla7SyTRW0I7pUNLG/pduFSk=
 github.com/cornedor/emoji v0.1.0 h1:uUGRo4BZp/R3kW9kv3WQK49gDiScj6uRcY0aseVOZMM=
 github.com/cornedor/emoji v0.1.0/go.mod h1:xBntXHgzk5LawgAPG4wtDKfcf1USPav3n84cQeOft2k=
 github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=

@@ -1,4 +1,4 @@
-// The file viewer: images, video, text and tables, and 3D models that turn with the mouse, over the page.
+// The file viewer (a file has an id of Mattermost, or its own url): images, video, text and tables, and 3D models that turn with the mouse, over the page.
 import { h, clear } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import { keys } from './lib/keys.js';
@@ -9,7 +9,7 @@ import { content } from './content.js';
 export const FILE_ICONS = { image: 'image', video: 'film', audio: 'music', pdf: 'file-text', text: 'file-text', model: 'box', file: 'file' };
 const VIEWED = new Set(['image', 'video', 'audio', 'text', 'model']);
 const MAX_TEXT = 1000000, MAX_ROWS = 2000, ZOOMS = [1, 1.5, 2, 3, 4, 6];
-const url = f => '/api/files/' + f.id;
+const url = f => f.url || '/api/files/' + f.id;
 
 export function openFile(f, all = [f]) {
   if (!VIEWED.has(f.kind)) { window.open(url(f), '_blank', 'noopener'); return; }
@@ -33,7 +33,7 @@ export function openFile(f, all = [f]) {
     const x = list[at];
     if (stop) stop();
     stop = null;
-    bar.replaceChildren(h('div.lb-row', icon(FILE_ICONS[x.kind]), h('b', x.name), h('span.dim', bytes(x.size) + (x.width ? ' · ' + x.width + '×' + x.height : '')), h('span.spacer'),
+    bar.replaceChildren(h('div.lb-row', icon(FILE_ICONS[x.kind]), h('b', x.name), x.size && h('span.dim', bytes(x.size) + (x.width ? ' · ' + x.width + '×' + x.height : '')), h('span.spacer'),
       list.length > 1 && h('span.dim', at + 1 + ' / ' + list.length),
       list.length > 1 && h('button.btn.ghost.sq', { title: 'Previous', onclick: () => go(-1) }, icon('chevron-left')),
       list.length > 1 && h('button.btn.ghost.sq', { title: 'Next', onclick: () => go(1) }, icon('chevron-right')),

@@ -171,7 +171,11 @@ func (s *Server) seed() {
 	s.issues[JiraProject+"-128"] = &issue{summary: "The tide feed stops when its certificate changes", kind: "Bug", status: "In Review", priority: "High", assignee: "u-mira", points: &five,
 		body:     "The feed keeps the first certificate it reads, so it stops as soon as the supplier replaces it.\n\nExpected: the feed reconnects by itself within a minute.",
 		comments: []map[string]any{{"author": map[string]string{"accountId": "u-jonas", "displayName": jiraUsers["u-jonas"]}, "created": "2026-05-12T10:02:00.000+0200", "body": document("Same thing happened in March.")}}}
-	s.issues[JiraProject+"-131"] = &issue{summary: "Show the crane schedule in the week view", kind: "Story", status: "To Do", priority: "Medium", body: "One row per crane, below the berths."}
+	s.issues[JiraProject+"-131"] = &issue{summary: "Show the crane schedule in the week view", kind: "Story", status: "To Do", priority: "Medium", body: "One row per crane, below the berths of the week view:",
+		files: []attachment{
+			{id: "10001", media: "5f0c3a52-8c1e-4d0b-9a57-2f6d1be0c731", name: "week-view.png", data: drawWeek()},
+			{id: "10002", media: "c2b7e9d4-13f6-4a8e-b0d5-7e94a6f1c832", name: "cranes.csv", data: []byte("crane,berth,tonnes\nNorth,3,40\nSouth,7,25\n")},
+		}}
 	s.Forge = newCodeHost()
 }
 

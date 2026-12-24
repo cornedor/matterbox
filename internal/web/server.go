@@ -360,7 +360,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // isPicture tells the API paths that serve pictures. A message can hold an image
 // with any address, which must not make its reader's browser call the rest.
 func isPicture(path string) bool {
-	return slices.ContainsFunc([]string{"/api/files/", "/api/emoji/", "/api/avatar/"}, func(p string) bool { return strings.HasPrefix(path, p) })
+	return slices.ContainsFunc([]string{"/api/files/", "/api/emoji/", "/api/avatar/", jiraMediaPath}, func(p string) bool { return strings.HasPrefix(path, p) })
 }
 
 // csp allows images from anywhere over https because messages embed them; the

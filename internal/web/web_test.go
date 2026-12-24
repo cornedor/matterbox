@@ -20,6 +20,8 @@ import (
 
 	"github.com/mattermost/mattermost/server/public/model"
 
+	"github.com/cornedor/adf/media"
+
 	"matterbox/internal/config"
 	"matterbox/internal/demo"
 	"matterbox/internal/forge"
@@ -905,6 +907,35 @@ func TestPageAddresses(t *testing.T) {
 }
 
 // The sheets of the Jira renderer style .md and .pill too: only in its own box.
+func TestJiraFiles(t *testing.T) {
+	c := newClient(t)
+	refs := media.Refs(call[issueView](c, "GET", "/jira/HARB-131", nil).Description)
+	if len(refs) != 2 {
+		t.Fatalf("files = %+v", refs)
+	}
+	get := func(key, id string) *http.Response {
+		req, _ := http.NewRequestWithContext(t.Context(), "GET", c.base+jiraMediaPath+key+"/"+id, nil)
+		req.Header.Set("Sec-Fetch-Dest", "image") // as an <img> asks for it
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp
+	}
+	picture, table := get("HARB-131", refs[0].ID), get("HARB-131", refs[1].ID)
+	if picture.StatusCode != http.StatusOK || picture.Header.Get("Content-Type") != "image/png" || picture.Header.Get("Cache-Control") != pictureCache {
+		t.Errorf("the picture answered %d, %v", picture.StatusCode, picture.Header)
+	}
+	if d := table.Header.Get("Content-Disposition"); table.StatusCode != http.StatusOK || !strings.Contains(d, "cranes.csv") {
+		t.Errorf("the table answered %d as %q", table.StatusCode, d)
+	}
+	// An issue shows its own files only, and an error is not kept.
+	if other := get("HARB-128", refs[0].ID); other.StatusCode != http.StatusNotFound || other.Header.Get("Cache-Control") != "" {
+		t.Errorf("a file of another issue answered %d, %v", other.StatusCode, other.Header)
+	}
+}
+
 func TestJiraStylesStayInTheirBox(t *testing.T) {
 	c := newClient(t)
 	for _, name := range []string{"content.css", "editor.css"} {
