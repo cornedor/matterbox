@@ -33,7 +33,7 @@ function info({ channel }) {
     const names = [...(d.members || [])].sort((a, b) => a.username.localeCompare(b.username)), more = names.length - MEMBERS_SHOWN;
     const list = h('div.people', names.slice(0, MEMBERS_SHOWN).map(personButton));
     return [
-      c.header && section('Header', content(c.header, 'div.md')),
+      c.header && section('Header', content(c.header, 'div.md.info-head')),
       c.purpose && section('Purpose', h('p', c.purpose)),
       d.pinned && d.pinned.length > 0 && section('Pinned', d.pinned.map(p => h('button.pinned', { type: 'button', onclick: () => openPost(p).catch(app.ui.errToast) }, icon('pin'), h('span', h('b', '@' + p.user + ' '), snippet(p)), h('time', shortTime(p.create_at))))),
       section(plural(names.length, 'member'), list, more > 0 && h('button.btn', { type: 'button', onclick: e => { e.currentTarget.remove(); list.append(...names.slice(MEMBERS_SHOWN).map(personButton)); } }, 'Show ' + more + ' more'),
