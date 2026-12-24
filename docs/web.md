@@ -23,6 +23,9 @@ arguments. After that first visit the browser keeps a cookie. The
 token is in `web_token` in the config directory (mode `0600`) and stays the same between
 runs; delete the file for a new one.
 
+Live messages come over a WebSocket. When a proxy in front of the page doesn't pass those on, the page
+uses an ordinary stream instead; a browser then has room for about five open tabs.
+
 To open it from another machine, a phone for example, it needs TLS:
 
 ```sh
@@ -144,6 +147,22 @@ right-click menu or an entry in the command palette (`f1`).
 
 `ctrl+p` goes to a channel or person. In the same box `>` lists commands, `/` searches
 messages, and a question ending in `?` goes to the model when AI search is set up.
+
+## Search
+
+Search looks through the messages in the cache. A word matches the start of a word, and all of them
+have to be in the message. These narrow it down:
+
+| | |
+|---|---|
+| `"exact words"` | these words next to each other |
+| `-word`, `-"exact words"` | not with this in it |
+| `from:robin`, `from:me` | written by one person; repeat it for more |
+| `in:builds`, `team:harbor` | in a channel, in a team |
+| `after:2026-01-31`, `before:…`, `on:…` | later than, earlier than or on a day; `today` and `yesterday` work too |
+
+With only a person or a day you get their latest messages. A `~` in front searches by meaning, when
+that is set up.
 
 ## Settings
 
