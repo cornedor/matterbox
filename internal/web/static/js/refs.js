@@ -7,6 +7,7 @@ import { ago, duration, full } from './lib/fmt.js';
 import api from './lib/api.js';
 import { app } from './ctx.js';
 import { content } from './content.js';
+import { jiraDocs } from './lib/adf.js';
 import { changeIcon, lookup, refPath, statusPill } from './refchip.js';
 
 const CI_ICONS = { success: 'circle-check', passed: 'circle-check', failed: 'circle-x', failure: 'circle-x', running: 'loader-circle', pending: 'circle-dot', canceled: 'circle-minus', cancelled: 'circle-minus', skipped: 'circle-minus', warning: 'circle-alert' };
@@ -14,7 +15,7 @@ const CI_TONES = { success: 'ok', passed: 'ok', failed: 'err', failure: 'err', r
 const ciIcon = s => h('span.ci.' + (CI_TONES[s] || 'dim') + (s === 'running' ? '.spin' : ''), { title: s }, icon(CI_ICONS[s] || 'circle'));
 const hasFocus = () => app.panel.hasFocus();
 const link = url => h('a.btn.ghost.sq', { href: url, target: '_blank', rel: 'noopener noreferrer', title: 'Open in the browser' }, icon('external-link'));
-const comment = (c, reply) => h('article.comment', h('header', avatar(c.author, '', 22), h('b', c.author), h('time', { title: full(c.at) }, ago(c.at)), h('span.spacer'), reply && h('button.btn.ghost.sq', { type: 'button', title: 'Reply', onclick: () => reply(c) }, icon('reply'))), content(c.html));
+const comment = (c, body, reply) => h('article.comment', h('header', avatar(c.author, '', 22), h('b', c.author), h('time', { title: full(c.at) }, ago(c.at)), h('span.spacer'), reply && h('button.btn.ghost.sq', { type: 'button', title: 'Reply', onclick: () => reply(c) }, icon('reply'))), body);
 const row = (label, key, value, run) => [h('dt', label), h('dd', run ? h('button.edit', { type: 'button', onclick: run, title: key ? 'Change (' + kbd(keys.first(key)) + ')' : 'Change' }, value, icon('chevron-down')) : value)];
 
 // refPanel is what both share: loading, redrawing after a change, the refresh button.
@@ -39,13 +40,14 @@ function refPanel(ref, scope, draw) {
 function jira({ key, scope }) {
   const ref = { kind: 'jira', key }, base = '/jira/' + key;
   let options = null;
-  const st = refPanel(ref, scope, d => [
+  const docs = jiraDocs();
+  const st = refPanel(ref, scope, d => (docs.clear(), [
     h('h2.ref-title', d.summary),
     h('dl.facts.ref-facts', row('Status', 'jira_status', statusPill(d.status), status), row('Priority', 'jira_priority', d.priority || 'None', priority), row('Assignee', 'jira_assignee', d.assignee ? h('span.row', avatar(d.assignee, '', 20), d.assignee) : 'Nobody', assignee), row('Points', 'jira_points', d.points || '–', points),
       row('Type', '', d.type), row('Reporter', '', d.reporter), d.labels && d.labels.length > 0 && row('Labels', '', d.labels.map(l => h('span.chip', l))), row('Updated', '', h('span', { title: full(d.updated) }, ago(d.updated)))),
-    d.description && h('section.pn-sec', h('h3', 'Description'), content(d.description)),
-    h('section.pn-sec', h('h3', 'Comments' + (d.comment_total ? ' (' + d.comment_total + ')' : '')), (d.comments || []).map(c => comment(c, write)), h('button.btn', { type: 'button', onclick: () => write() }, icon('message-square'), 'Comment', keyHint(keys.first('jira_comment')))),
-  ]);
+    d.description && h('section.pn-sec', h('h3', 'Description'), docs.draw(d.description, d)),
+    h('section.pn-sec', h('h3', 'Comments' + (d.comment_total ? ' (' + d.comment_total + ')' : '')), (d.comments || []).map(c => comment(c, docs.draw(c.doc, d), write)), h('button.btn', { type: 'button', onclick: () => write() }, icon('message-square'), 'Comment', keyHint(keys.first('jira_comment')))),
+  ]));
   const choices = async () => { if (!options) options = await api.get(base + '/options'); return options; };
   const update = (body, done) => st.change(() => api.put(base, body), done);
   async function status() {
@@ -70,7 +72,7 @@ function jira({ key, scope }) {
   const o = { group: 'Jira', when: () => hasFocus() && !!st.data }, run = fn => () => fn().catch(app.ui.errToast);
   scope.act('jira_status', run(status), { ...o, bar: 'status' }).act('jira_priority', run(priority), { ...o, bar: 'priority' }).act('jira_points', run(points), o).act('jira_assignee', run(assignee), { ...o, bar: 'assignee' });
   scope.act('jira_comment', () => write(), { ...o, bar: 'comment' }).act('jira_reply', lastComment, o).act('open_attachment', () => app.openURL(st.data.url), { ...o, desc: 'open in Jira' });
-  return { title: h('span.row', icon('ticket'), key), el: st.el, actions: st.actions, focus: () => st.el.focus() };
+  return { title: h('span.row', icon('ticket'), key), el: st.el, actions: st.actions, focus: () => st.el.focus(), dispose: docs.clear };
 }
 
 // ---- merge and pull requests

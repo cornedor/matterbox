@@ -785,6 +785,10 @@ func TestReferencePanel(t *testing.T) {
 	if is.Status != "Done" || is.Points != "8" || len(is.Comments) != 2 {
 		t.Errorf("issue = %+v", is)
 	}
+	// The page draws the documents itself, so it gets them as Jira has them.
+	if !strings.Contains(string(is.Description), `"type":"doc"`) || !strings.Contains(string(is.Comments[1].Doc), `"text":"Done."`) || is.Site == "" {
+		t.Errorf("site %q, description %s, comment %s", is.Site, is.Description, is.Comments[1].Doc)
+	}
 	mr := "/forge/0/42"
 	diff := call[diffResponse](c, "GET", mr+"/diff?repo=harbor/planner", nil)
 	if len(diff.Files) != 3 || diff.Files[0].Added != 9 || len(diff.Threads) != 2 {
@@ -887,6 +891,7 @@ func TestPageAddresses(t *testing.T) {
 	for path, want := range map[string]int{
 		"/": http.StatusOK, "/feed": http.StatusOK, "/c/localdm:j.vale": http.StatusOK, "/c/abc/t/def?p=1": http.StatusOK,
 		"/js/app.js": http.StatusOK, "/js/missing.js": http.StatusNotFound,
+		"/adf/js/rte.js": http.StatusOK, "/adf/css/content.css": http.StatusOK, "/adf/js/missing.js": http.StatusNotFound,
 	} {
 		resp, err := http.Get(c.base + path)
 		if err != nil {
@@ -896,6 +901,55 @@ func TestPageAddresses(t *testing.T) {
 		if resp.StatusCode != want {
 			t.Errorf("%s: %d, want %d", path, resp.StatusCode, want)
 		}
+	}
+}
+
+// The sheets of the Jira renderer style .md and .pill too: only in its own box.
+func TestJiraStylesStayInTheirBox(t *testing.T) {
+	c := newClient(t)
+	for _, name := range []string{"content.css", "editor.css"} {
+		resp, err := http.Get(c.base + "/adf/css/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if !strings.HasPrefix(string(b), ".adf-doc {") || !strings.HasSuffix(string(b), "}\n") {
+			t.Errorf("%s is not nested: %.60s", name, b)
+		}
+	}
+}
+
+func TestFilled(t *testing.T) {
+	for doc, want := range map[string]string{`null`: "", ``: "", `{"type":"doc","content":[]}`: "", `{"type":"doc","content":[{}]}`: `{"type":"doc","content":[{}]}`} {
+		if got := filled(json.RawMessage(doc)); string(got) != want {
+			t.Errorf("filled(%s) = %s", doc, got)
+		}
+	}
+}
+
+// Offsets count as the browser does: 🚀 is two.
+func TestHighlightSpans(t *testing.T) {
+	c := newClient(t)
+	got := call[[]span](c, "POST", "/highlight", map[string]string{"lang": "go", "code": `x := "🚀" // y`})
+	want := []span{{0.0, 1.0, "nx"}, {2.0, 4.0, "o"}, {5.0, 9.0, "s"}, {10.0, 14.0, "c1"}}
+	got = slices.DeleteFunc(got, func(s span) bool { return s[2] == "w" })
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("spans = %v, want %v", got, want)
+	}
+	if got := call[[]span](c, "POST", "/highlight", map[string]string{"lang": "go", "code": "a\r\n// b"}); !slices.Contains(got, span{3.0, 7.0, "c1"}) {
+		t.Errorf("a line break of two characters: %v", got)
+	}
+	if got := call[[]span](c, "POST", "/highlight", map[string]string{"lang": "go", "code": strings.Repeat("a ", maxHighlight)}); len(got) != 0 {
+		t.Errorf("over the limit: %d spans", len(got))
+	}
+	start := time.Now()
+	call[[]span](c, "POST", "/highlight", map[string]string{"lang": "markdown", "code": strings.Repeat("[a", 20000)})
+	if d := time.Since(start); d > 5*highlightTime {
+		t.Errorf("took %v", d)
+	}
+	if got := call[[]span](c, "POST", "/highlight", map[string]string{"lang": "no such", "code": "x"}); len(got) != 0 {
+		t.Errorf("unknown language: %v", got)
 	}
 }
 
