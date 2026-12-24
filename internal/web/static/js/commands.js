@@ -52,6 +52,7 @@ export function registerCommands() {
   reg({ id: 'stats', title: 'Message statistics', group: 'Go to', when: () => store.settings.cache, run: () => app.go('/stats') });
   reg({ id: 'settings', title: 'Settings: themes, fonts, notifications', group: 'Go to', spec: 'mod+,', run: () => app.go('/settings') });
   reg({ id: 'keys', title: 'Keys and commands', group: 'Go to', key: 'help', run: () => app.help() });
+  reg({ id: 'tour', title: 'Welcome tour', group: 'Go to', run: () => app.tour() });
 
   // ---- channels
   reg({ id: 'dm', title: 'New direct or group message…', group: 'Channel', run: newDM });

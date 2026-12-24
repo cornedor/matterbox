@@ -37,6 +37,15 @@ matterbox web --addr 0.0.0.0:8485 --remote --cert host.pem --key host.key --host
 | `--no-open` | off | print the URL, don't open the browser |
 | `--demo` | off | the made-up company |
 
+## The welcome tour
+
+The first time you open the page a small window shows what is there: the feed, search, the box of
+`ctrl+p`, tickets and merge requests, themes and looks, and panels. The examples in it are made up;
+the themes and looks in it are the real ones. A feature that comes with an update is announced by a
+notice in the corner, which opens the same window on just that feature. "Welcome tour" in the
+command palette opens it again. What you have seen is kept in `web_prefs.json` in the config
+directory, so it doesn't come back in another browser.
+
 ## Looks
 
 `ctrl+,` opens the settings, with an example conversation that follows every change.
@@ -143,7 +152,7 @@ checking, keybindings, `mark_read_delay` and the other behaviour keys work as de
 
 ## Not in the browser
 
-- The games, the typing animation and the welcome screen.
+- The games and the typing animation.
 - What only makes sense in a terminal: image protocols, mouse capture, suspending, the
   terminal colour themes under `theme:`.
 - The `listen` daemon and its rules run on their own, as before.

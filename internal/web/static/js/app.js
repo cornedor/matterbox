@@ -18,6 +18,7 @@ import { panel } from './panel.js';
 import { commands, registerCommands } from './commands.js';
 import { openPalette } from './palette.js';
 import { openHelp } from './help.js';
+import { openTour, greet } from './tour.js';
 import { initContent } from './content.js';
 import { STATUSES, channelTitle, channelPath, channelURL, emoji, openPostID, openPost, personAvatar, personName, statusDot, avatarURL } from './channels.js';
 import { pickEmoji } from './emojis.js';
@@ -216,6 +217,7 @@ app.palette = openPalette;
 // pickPlace asks for the conversation of a new panel.
 app.pickPlace = onPick => openPalette('goto', '', { onPick });
 app.help = openHelp;
+app.tour = openTour;
 Object.assign(app, { ui, bus, keys, prefs, panel, commands, openURL, channel: '', route: { name: '', params: {}, key: '' }, transcript: null, composer: null, stage: null, showMuted: false });
 
 // ---- the shell
@@ -365,5 +367,6 @@ async function start() {
   api.get('/emoji').then(list => { for (const e of list) glyphs.set(e.name, e.glyph); }).catch(e => console.warn('emoji', e));
   await route();
   $('#top').classList.remove('boot');
+  greet();
 }
 start();

@@ -57,7 +57,7 @@ export const theme = {
 };
 
 // ---- display extras: font size, reduced motion, custom token overrides
-const TOKENS = ['bg', 'bg-2', 'bg-3', 'fg', 'fg-2', 'border', 'accent', 'ok', 'warn', 'err'];
+const TOKENS = ['bg', 'bg-2', 'bg-3', 'bg-4', 'fg', 'fg-2', 'fg-3', 'border', 'accent', 'accent-fg', 'accent-bg', 'ok', 'warn', 'err', 'info', 'page', 'card', 'frame'];
 let customKeys = [];
 const motionCss = document.createElement('style');
 motionCss.textContent = ':root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after { animation: none !important; transition: none !important; }';
@@ -79,12 +79,13 @@ Object.defineProperties(theme, Object.getOwnPropertyDescriptors({
     for (const [k, v] of Object.entries(obj || {})) if (/^--[\w-]+$/.test(k) && typeof v === 'string') { root.style.setProperty(k, v); customKeys.push(k); clean[k] = v; }
     set('custom', customKeys.length ? JSON.stringify(clean) : null);
   },
-  // The colours of a preset, for swatches: {bg, fg, accent, …}. Read with the local overrides lifted.
+  tokenNames: TOKENS,
+  // The colours of a preset, for swatches: {bg, fg, accent, …}, and its scheme (light or dark). Read with the local overrides lifted.
   tokens(id) {
     const keep = root.dataset.theme, inline = ['--accent', ...customKeys].map(k => [k, root.style.getPropertyValue(k)]);
     for (const [k] of inline) root.style.removeProperty(k);
     if (id === 'auto') delete root.dataset.theme; else root.dataset.theme = id;
-    const cs = getComputedStyle(root), out = {};
+    const cs = getComputedStyle(root), out = { scheme: cs.colorScheme };
     for (const t of TOKENS) out[t] = cs.getPropertyValue('--' + t).trim();
     if (keep) root.dataset.theme = keep; else delete root.dataset.theme;
     for (const [k, v] of inline) if (v) root.style.setProperty(k, v);
