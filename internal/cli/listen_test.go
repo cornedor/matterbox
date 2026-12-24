@@ -14,7 +14,13 @@ import (
 )
 
 func TestDaemonReloadsOverItsSocket(t *testing.T) {
-	t.Setenv(config.DirEnv, t.TempDir())
+	// t.TempDir has the name of the test in it, which is too long for a socket on macOS.
+	dir, err := os.MkdirTemp("", "mb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv(config.DirEnv, dir)
 	save := func(rules ...config.RuleConfig) {
 		t.Helper()
 		if _, err := config.Update(func(c *config.Config) error { c.Rules = rules; return nil }); err != nil {

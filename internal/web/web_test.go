@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1180,5 +1181,44 @@ func TestJiraFileRefused(t *testing.T) {
 				t.Errorf("answered %d, %v", w.Code, w.Header())
 			}
 		})
+	}
+}
+
+func TestFeedKnowsWhereUnreadStartsAndWhatWasAnswered(t *testing.T) {
+	c := newClient(t)
+	id := c.channel("Incidents").ID
+	call[any](c, "POST", "/channels/"+id+"/view", nil)
+	posts := c.posts(id)
+	root := call[postView](c, "POST", "/channels/"+id+"/posts", map[string]string{"message": "one"})
+	reply := call[postView](c, "POST", "/channels/"+id+"/posts", map[string]string{"message": "two", "root_id": root.ID})
+	if reply.RootID != root.ID {
+		t.Fatalf("reply = %+v", reply)
+	}
+	wait := c.events()
+	from := posts[len(posts)-1]
+	call[any](c, "POST", "/posts/"+from.ID+"/unread", nil)
+	wait("channel")
+
+	feed := call[[]feedEntry](c, "GET", "/feed?channel="+id, nil)
+	if len(feed) != 1 || feed[0].ChannelID != id {
+		t.Fatalf("feed of one channel = %+v", feed)
+	}
+	if feed[0].First != from.ID {
+		t.Errorf("first unread = %q, want %q", feed[0].First, from.ID)
+	}
+	if n := len(call[[]feedEntry](c, "GET", "/feed", nil)); n < 2 {
+		t.Errorf("the whole feed has %d channels", n)
+	}
+}
+
+func TestLastFromOthers(t *testing.T) {
+	var posts []*model.Post
+	for i, user := range strings.Split("a me b me c me", " ") {
+		posts = append(posts, &model.Post{Id: strconv.Itoa(i), UserId: user})
+	}
+	for limit, want := range map[int]int{0: 0, 1: 2, 2: 4, 3: 6, 9: 6} {
+		if got := lastFromOthers(posts, "me", limit); len(got) != want {
+			t.Errorf("limit %d: %d messages, want %d", limit, len(got), want)
+		}
 	}
 }
