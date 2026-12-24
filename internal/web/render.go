@@ -129,7 +129,11 @@ func codeBlock(code, lang string) string {
 	return fmt.Sprintf(`<div class="code" data-lang="%s"><pre class="chroma"><code>%s</code></pre></div>`, html.EscapeString(lang), highlight(code, lang))
 }
 
-var codeFormatter = chromahtml.New(chromahtml.WithClasses(true), chromahtml.PreventSurroundingPre(true))
+var codeFormatter = chromahtml.New(chromahtml.WithClasses(true), chromahtml.PreventSurroundingPre(true), chromahtml.ClassPrefix(codeClass))
+
+// codeClass starts the class of every coloured piece: chroma's own are so short
+// that they are also names of the page (.cp is the list of completions).
+const codeClass = "hl-"
 
 // highlight returns code as HTML: coloured when lang is known.
 func highlight(code, lang string) string {
@@ -202,10 +206,10 @@ func highlightSpans(r *http.Request) (any, error) {
 			to += utf16.RuneLen(c)
 		}
 		if class := chroma.StandardTypes[t.Type]; class != "" && to > at {
-			if n := len(out) - 1; n >= 0 && out[n][1] == at && out[n][2] == class {
+			if n := len(out) - 1; n >= 0 && out[n][1] == at && out[n][2] == codeClass+class {
 				out[n][1] = to
 			} else {
-				out = append(out, span{at, to, class})
+				out = append(out, span{at, to, codeClass + class})
 			}
 		}
 		at = to

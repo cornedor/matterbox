@@ -17,7 +17,11 @@ const VIEWED = new Set(['image', 'video', 'audio', 'pdf', 'text', 'model']);
 const MAX_TEXT = 1000000, MAX_ROWS = 2000, ZOOMS = [1, 1.5, 2, 3, 4, 6];
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3], JUMP = 5, FRAME = 1 / 30;
 // Mattermost's file, or one with its own url.
-const url = f => f.url || '/api/files/' + f.id;
+// An SVG was text once, and a browser may have kept it as that for a year.
+export const isVector = f => /\.svg$/i.test(f.name) || /svg/.test(f.mime);
+const url = f => f.url || '/api/files/' + f.id + (isVector(f) ? '?image=1' : '');
+const sourceURL = f => f.url || '/api/files/' + f.id + (isVector(f) ? '?source=1' : '');
+const downloadURL = f => { const u = url(f); return u + (u.includes('?') ? '&' : '?') + 'download=1'; };
 // A phone shows a PDF better in a tab of its own; some browsers have no viewer at all.
 const hasPDF = () => navigator.pdfViewerEnabled !== false && !matchMedia('(pointer: coarse)').matches;
 export const canView = f => VIEWED.has(f.kind) && (f.kind !== 'pdf' || hasPDF());
@@ -83,7 +87,7 @@ export function openFile(f, all = [f], { channel = '', time = 0, isPaused = fals
 const about = f => f.size == null ? '' : bytes(f.size) + (f.width ? ' · ' + f.width + '×' + f.height : '');
 const fileLinks = f => [
   h('a.btn.ghost.sq', { href: url(f), target: '_blank', rel: 'noopener', title: 'Open the original' }, icon('external-link')),
-  h('a.btn.ghost.sq', { href: url(f) + '?download=1', download: f.name, title: 'Download' }, icon('download')),
+  h('a.btn.ghost.sq', { href: downloadURL(f), download: f.name, title: 'Download' }, icon('download')),
 ];
 
 // filePane is a file as a panel of the stage.
@@ -104,7 +108,7 @@ export function fileMenu(e, f, all, channel) {
     { label: 'Open', run: () => openFile(f, all, { channel }) },
     ...(canView(f) && channel ? [{ label: 'Open in split', run: () => split(filePanel(f, channel)).catch(app.ui.errToast) }] : []),
     { label: 'Open the original', run: () => window.open(url(f), '_blank', 'noopener') },
-    { label: 'Download', run: () => h('a', { href: url(f) + '?download=1', download: f.name }).click() },
+    { label: 'Download', run: () => h('a', { href: downloadURL(f), download: f.name }).click() },
   ], e.clientX, e.clientY);
 }
 
@@ -112,7 +116,7 @@ export function fileMenu(e, f, all, channel) {
 function show(f, stage, opts) {
   const plain = stop => ({ tools: [], video: null, dispose: stop || (() => {}) });
   if (f.kind === 'video') return video(f, stage, opts);
-  if (f.kind === 'image') return plain(image(f, stage));
+  if (f.kind === 'image') return isVector(f) ? vector(f, stage) : plain(image(f, stage));
   if (f.kind === 'model') return plain(model(f, stage));
   if (f.kind === 'audio') stage.append(h('audio', { src: url(f), controls: true, autoplay: !opts.isPaused }));
   else if (f.kind === 'pdf') stage.append(h('iframe.lb-pdf', { src: url(f) + '#navpanes=0', title: f.name }));
@@ -172,9 +176,25 @@ function bindVideo(k, current, { group, when = () => true }) {
   k.bind('c', () => current().copyMoment(), 'copy a link to this moment', { ...on, bar: 'copy link', when: () => on.when() && !!current().copyMoment });
 }
 
+// vector is an SVG: the picture, or its source.
+function vector(f, stage) {
+  let isSource = false, stop = image(f, stage), turn = 0;
+  const button = h('button.btn.ghost.sq', { type: 'button', title: 'Show the source', 'aria-pressed': 'false', onclick: () => {
+    const mine = ++turn;
+    isSource = !isSource;
+    button.setAttribute('aria-pressed', String(isSource));
+    stop();
+    stop = () => {};
+    clear(stage);
+    const put = el => { if (mine === turn) stage.replaceChildren(el); };
+    if (isSource) text(f, put).catch(e => put(h('div.empty', e.message))); else stop = image(f, stage);
+  } }, icon('code'));
+  return { tools: [button], video: null, dispose: () => { turn++; stop(); } };
+}
+
 // image: a click or the wheel zooms where the pointer is, dragging moves it.
 function image(f, stage) {
-  const img = h('img', { src: url(f), alt: f.name, draggable: false });
+  const img = h('img' + (isVector(f) ? '.vector' : ''), { src: url(f), alt: f.name, draggable: false, onerror: () => img.replaceWith(h('div.empty', icon('image'), h('p', isVector(f) ? 'This drawing is too heavy to show here, or damaged.' : 'This browser can’t show this picture.'), h('a.btn', { href: downloadURL(f), download: f.name }, icon('download'), 'Download'))) });
   let zoom = 0, x = 0, y = 0, moved = false;
   const paint = () => { img.style.transform = `translate(${x}px, ${y}px) scale(${ZOOMS[zoom]})`; stage.classList.toggle('zoomed', zoom > 0); };
   const zoomTo = (z, e) => {
@@ -238,14 +258,14 @@ function model(f, stage) {
 async function text(f, put) {
   put(h('div.empty', 'Loading…'));
   if (f.size > MAX_TEXT) { put(h('div.empty', 'This file is too large to show here (' + bytes(f.size) + ').')); return; }
-  const res = await fetch(url(f));
+  const res = await fetch(sourceURL(f));
   if (!res.ok) throw new Error('The file could not be loaded');
   const t = await res.text();
   if (/\.(csv|tsv)$/i.test(f.name)) { put(h('div.lb-doc', table(t, /\.tsv$/i.test(f.name) ? '\t' : ''))); return; }
   const lang = /\.md$/i.test(f.name) ? '' : (f.name.split('.').pop() || 'text');
   const fence = '`'.repeat(Math.max(3, ...[...t.matchAll(/`+/g)].map(m => m[0].length + 1)));
   const { html } = await api.post('/preview', { text: lang ? fence + lang + '\n' + t + '\n' + fence : t });
-  put(content(html, 'div.lb-doc.md'));
+  put(content(html, lang ? 'div.lb-doc.lb-code' : 'div.lb-doc.md'));
 }
 // csvRows splits CSV text: quotes hold separators, newlines and doubled quotes.
 export function csvRows(t, sep) {

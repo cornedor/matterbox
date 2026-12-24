@@ -32,8 +32,12 @@ const (
 	maxUpload      = 100 << 20
 	modelPixels    = 1000
 	fileCaching    = "private, max-age=31536000, immutable" // a file id never changes content
-	// A file is somebody else's: even opened on its own it must not run anything.
+	svgType        = "image/svg+xml"
+	// A file is somebody else's: even opened on its own it must not run anything,
+	// and an SVG can have scripts. Shown as a picture in the page it never does.
 	fileCSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'"
+	// Nor may an SVG ask this server for anything.
+	svgCSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 )
 
 func (s *Server) fileRoutes() {
@@ -67,11 +71,11 @@ func toFileView(f *model.FileInfo) fileView {
 
 var (
 	inlineTypes = []string{
-		"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp", "application/pdf",
+		"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp", "image/jxl", svgType, "application/pdf",
 		"video/mp4", "video/webm", "video/ogg", "video/quicktime", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/webm", "audio/flac", "audio/aac",
 	}
 	textExtensions = strings.Fields(`txt md markdown csv tsv log json jsonl yaml yml toml xml html css scss js mjs ts tsx jsx go py rb php phtml java kt c h
-		cpp hpp cs rs sh bash zsh fish sql graphql ini conf env diff patch lua vim tf dockerfile makefile gitignore svg vue svelte swift pl r`)
+		cpp hpp cs rs sh bash zsh fish sql graphql ini conf env diff patch lua vim tf dockerfile makefile gitignore vue svelte swift pl r`)
 )
 
 func fileExt(name string) string {
@@ -84,6 +88,12 @@ func fileExt(name string) string {
 // contentType is a file's type without parameters: Mattermost's own, or the
 // one its extension stands for.
 func contentType(f *model.FileInfo) string {
+	switch fileExt(f.Name) { // not known by every Mattermost and every system
+	case "jxl":
+		return "image/jxl"
+	case "svg":
+		return svgType
+	}
 	ct, _, err := mime.ParseMediaType(f.MimeType)
 	if err != nil || ct == "" || ct == "application/octet-stream" {
 		ct, _, _ = mime.ParseMediaType(mime.TypeByExtension("." + fileExt(f.Name)))
@@ -118,12 +128,33 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ct, disposition := "application/octet-stream", "attachment"
-	if r.URL.Query().Get("download") == "" {
-		switch fileKind(info) {
+	q := r.URL.Query()
+	kind := fileKind(info)
+	if contentType(info) == svgType && q.Get("source") != "" {
+		kind = "text"
+	}
+	if q.Get("download") == "" {
+		switch kind {
 		case "image", "video", "audio", "pdf":
 			ct, disposition = contentType(info), "inline"
 		case "text":
 			ct, disposition = "text/plain; charset=utf-8", "inline"
+		}
+	}
+	if ct == svgType {
+		// Drawn in the page it could freeze it: a heavy one is only a download.
+		err := errSVGHeavy
+		if info.Size <= maxSVGSize {
+			var data []byte
+			if data, err = s.fileBytes(r, id); err != nil {
+				s.refuse(w, r, err)
+				return
+			}
+			err = checkSVG(data)
+		}
+		if err != nil {
+			s.refuse(w, r, httpError{http.StatusUnprocessableEntity, err.Error()})
+			return
 		}
 	}
 	h := w.Header()
@@ -131,6 +162,9 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": info.Name}))
 	h.Set("Cache-Control", fileCaching)
 	h.Set("Content-Security-Policy", fileCSP)
+	if ct == svgType {
+		h.Set("Content-Security-Policy", svgCSP)
+	}
 	if ct == "application/pdf" {
 		// A sandboxed document can't load the browser's PDF viewer.
 		h.Set("Content-Security-Policy", "default-src 'none'; object-src 'self'; plugin-types application/pdf; style-src 'unsafe-inline'")

@@ -26,7 +26,7 @@ func TestMessageHTML(t *testing.T) {
 		"custom emoji":            {in: ":harbor:", want: `src="/api/emoji/harbor"`},
 		"unknown emoji":           {in: "at 10:30:15 :nope:", want: ":nope:"},
 		"code stays as it is":     {in: "`@mira :tada: #x`", want: "<code>@mira :tada: #x</code>"},
-		"highlighted code":        {in: "```go\nfunc a() {}\n```", want: `<span class="kd">func</span>`},
+		"highlighted code":        {in: "```go\nfunc a() {}\n```", want: `<span class="hl-kd">func</span>`},
 		"code of no language":     {in: "```\n<b>\n```", want: "&lt;b&gt;"},
 		"table":                   {in: "| a | b |\n|--|--:|\n| 1 | 2 |", want: "<table>"},
 		"shrug keeps its arms":    {in: `oh ¯\_(ツ)_/¯ *well*`, want: `oh ¯\_(ツ)_/¯ <em>well</em>`},

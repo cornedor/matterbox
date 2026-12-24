@@ -134,6 +134,11 @@ own link with `#t=42` behind it, which opens the video there in matterbox and ju
 other clients. Keys: `space`, `←` `→` 5 seconds, `,` `.` one frame, `c` copies the link, `n` `p`
 the next and previous file.
 
+An SVG and a JPEG XL are pictures. A browser that can't show JPEG XL gets a file to download. The
+`<>` button in the viewer shows an SVG's source. Nothing in an SVG runs or is fetched, and one
+that is too heavy to draw (over 4 MB, tens of thousands of shapes, many filters or animations)
+stays a file: its source and the download still work.
+
 A PDF opens in the browser's own viewer, on a phone in a new tab.
 
 ## Link previews
