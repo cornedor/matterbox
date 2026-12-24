@@ -46,17 +46,20 @@ export function startDrag(e, what) {
     if (ghost) { ghost.remove(); preview.remove(); }
     document.body.classList.remove('dragging', 'no-drop');
   };
+  // The click that ends a drag opens nothing.
+  const eatClick = () => {
+    const eat = c => { c.preventDefault(); c.stopPropagation(); };
+    window.addEventListener('click', eat, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', eat, true), 0);
+  };
   const up = () => {
     const was = !!ghost, to = target;
     stop();
     if (!was) return;
-    // The click that ends a drag opens nothing.
-    const eat = c => { c.preventDefault(); c.stopPropagation(); };
-    window.addEventListener('click', eat, { capture: true, once: true });
-    setTimeout(() => window.removeEventListener('click', eat, true), 0);
+    eatClick();
     if (to && to.run) Promise.resolve().then(to.run).catch(app.ui.errToast);
   };
-  const key = k => { if (k.key === 'Escape' && ghost) { k.preventDefault(); k.stopPropagation(); stop(); } };
+  const key = k => { if (k.key === 'Escape' && ghost) { k.preventDefault(); k.stopPropagation(); stop(); window.addEventListener('pointerup', eatClick, { once: true }); } };
   for (const ev of NATIVE) window.addEventListener(ev, refuse, true);
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);

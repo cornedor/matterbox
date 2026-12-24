@@ -98,7 +98,7 @@ theme.setCustom(theme.custom);
 
 // Another browser may have picked since: adopt the server store's values (app.prefs.data after load).
 theme.attach = pf => {
-  for (const k of SYNCED) if (pf.data && 'theme.' + k in pf.data) local(k, String(pf.data['theme.' + k]) || null);
+  for (const k of SYNCED) if (pf.data) local(k, pf.data['theme.' + k] || null); // one that is not there went back to the default
   apply(theme.current); paintAccent(theme.accent);
   root.dataset.density = theme.density; theme.setFontSize(theme.fontSize); theme.setMotion(theme.motion); theme.setCustom(theme.custom);
   prefs = pf; // after: re-applying must not write the values back

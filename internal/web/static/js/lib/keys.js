@@ -37,10 +37,12 @@ export function toConfig(spec) {
 const ALT_SIGNS = { Backslash: '\\', Minus: '-' };
 export function keyOf(e) {
   let k = e.key === ' ' ? 'Space' : e.key;
-  if (['Shift', 'Control', 'Alt', 'Meta', 'Dead'].includes(k)) return '';
+  if (['Shift', 'Control', 'Alt', 'Meta'].includes(k)) return '';
+  // Alt makes another sign on a mac (alt+d is ∂, alt+u waits for a letter): the physical key says what was meant. A letter
+  // is what it is: on azerty and qwertz it has another place.
+  if (e.altKey && (k === 'Dead' || k.length === 1 && !/[a-z\d]/i.test(k)) && /^(Key[A-Z]|Digit\d)$/.test(e.code)) k = e.code.slice(-1);
+  if (k === 'Dead') return '';
   if (k.length === 1 && /[a-z]/i.test(k)) k = e.shiftKey ? k.toUpperCase() : k.toLowerCase();
-  // Alt changes the character on a mac (alt+d is ∂): the physical key says what was meant.
-  if (e.altKey && k.length === 1 && /^(Key[A-Z]|Digit\d)$/.test(e.code)) k = e.shiftKey ? e.code.slice(-1) : e.code.slice(-1).toLowerCase();
   if (e.altKey && !e.shiftKey && k.length === 1 && ALT_SIGNS[e.code]) k = ALT_SIGNS[e.code];
   if (k.length > 1 && e.shiftKey && k !== 'Space') k = 'shift+' + k;
   return (e.ctrlKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.metaKey ? 'meta+' : '') + k;

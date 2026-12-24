@@ -7,6 +7,7 @@ import { keys, kbd } from './lib/keys.js';
 import { ctxMenu } from './lib/ctxmenu.js';
 import bus from './lib/bus.js';
 import api from './lib/api.js';
+import { local } from './lib/local.js';
 import { store } from './store.js';
 import { app } from './ctx.js';
 import { channelIcon, channelTitle, channelURL, isDirect, personAvatar } from './channels.js';
@@ -33,11 +34,11 @@ export function stageName(s) {
 // restOf are the panels its name does not say.
 export const restOf = s => (s.name ? [...conversationsOf(s), ...thingsOf(s)] : thingsOf(s));
 
-const lastFocus = () => { try { return JSON.parse(localStorage.getItem(FOCUS_KEY)) || {}; } catch (e) { return {}; } };
+const lastFocus = () => local.json(FOCUS_KEY, {});
 function rememberFocus(id, key) {
   const all = lastFocus();
   delete all[id];
-  localStorage.setItem(FOCUS_KEY, JSON.stringify(Object.fromEntries([...Object.entries(all), [id, key]].slice(-40))));
+  local.set(FOCUS_KEY, Object.fromEntries([...Object.entries(all), [id, key]].slice(-40)));
 }
 
 // mountStage shows a stage in host; `opts` ({post, reply, thread}) go to the conversation it opens with.
@@ -363,6 +364,7 @@ export function mountStage(stage, host, opts = {}) {
 
 // layoutToast tells what became of a layout. Undo takes back the last change only, so an earlier message goes.
 let closeToast = () => {};
+bus.on('stages', () => closeToast());
 export function layoutToast(text, more = []) {
   closeToast();
   closeToast = app.ui.toast(text, { actions: [{ label: 'Undo', run: undoLayouts }, ...more] });

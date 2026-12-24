@@ -68,7 +68,7 @@ kbd { font-size: .85em; background: var(--bg-3); border: 1px solid var(--border)
 .help { columns: 2 20rem; } .help section { break-inside: avoid; margin-bottom: 1rem; } .help dl { display: grid; grid-template-columns: auto 1fr; gap: .214rem .857rem; margin: 0; } .help dt { white-space: nowrap; } .help dd { margin: 0; color: var(--fg-2); min-width: 0; } .help-head { margin-bottom: 1rem; } .help dt kbd + kbd { margin-left: .214rem; }
 #toasts { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: .429rem; z-index: 200; align-items: center; pointer-events: none; }
 .toast { pointer-events: auto; background: var(--fg); color: var(--bg); padding: .5rem 1rem; border-radius: var(--radius-l); box-shadow: var(--shadow); display: flex; gap: .714rem; align-items: center; animation: fade .12s ease-out; }
-.toast.err { background: var(--err); color: #fff; } .toast.ok { background: var(--ok); color: #fff; } .toast .btn.link { color: inherit; text-decoration: underline; }
+.toast.err { background: var(--err); color: light-dark(#fff, #111); } .toast.ok { background: var(--ok); color: light-dark(#fff, #111); } .toast .btn.link { color: inherit; text-decoration: underline; }
 @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 

@@ -4,6 +4,7 @@ import { icon } from './lib/icons.js';
 import { keys, keyHint } from './lib/keys.js';
 import { plural } from './lib/fmt.js';
 import api from './lib/api.js';
+import { local } from './lib/local.js';
 import { store } from './store.js';
 import { app, outsideSide } from './ctx.js';
 import { copyText } from './content.js';
@@ -11,7 +12,7 @@ import { channelPath, openChannel, openPostID } from './channels.js';
 
 const KEY = 'mb:sql', KEPT = 20;
 const START = 'SELECT channel_id, count(*) AS messages\nFROM posts\nGROUP BY channel_id ORDER BY messages DESC LIMIT 20';
-const saved = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } };
+const saved = () => local.json(KEY, []);
 const cellText = v => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 const csv = (columns, rows) => [columns, ...rows].map(r => r.map(v => { const t = cellText(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }).join(',')).join('\n');
 
@@ -30,7 +31,7 @@ export function mountSQL(_, host, bar) {
     const from = performance.now();
     try {
       last = await api.post('/sql', { query });
-      localStorage.setItem(KEY, JSON.stringify([query, ...saved().filter(x => x !== query)].slice(0, KEPT)));
+      local.set(KEY, [query, ...saved().filter(x => x !== query)].slice(0, KEPT));
       const rows = last.rows || [];
       info.replaceChildren(plural(rows.length, 'row') + (last.truncated ? ' (cut off)' : '') + ' in ' + Math.round(performance.now() - from) + ' ms ', h('button.btn.link', { type: 'button', onclick: () => copyText(csv(last.columns, rows), 'Copied as CSV') }, 'Copy as CSV'));
       out.replaceChildren(h('table.grid', h('thead', h('tr', last.columns.map(c => h('th', c)))), h('tbody', rows.map(r => h('tr', r.map((v, i) => cell(last.columns[i], v)))))));

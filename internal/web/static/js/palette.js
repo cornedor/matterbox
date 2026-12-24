@@ -2,9 +2,10 @@
 import { h } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import { kbd } from './lib/keys.js';
-import { fuzzy } from './lib/fuzzy.js';
+import { fuzzy, fuzzyConversation } from './lib/fuzzy.js';
 import { shortTime } from './lib/fmt.js';
 import api from './lib/api.js';
+import { local } from './lib/local.js';
 import { store } from './store.js';
 import { askQuestion } from './view_search.js';
 import { app } from './ctx.js';
@@ -17,19 +18,20 @@ import { markTerms } from './view_search.js';
 
 const MODES = [['goto', 'Go to', 'Channel or person'], ['command', 'Commands', 'What do you want to do?'], ['search', 'Search', 'Search messages']];
 const ROWS = 60, HITS = 12, WAIT_MS = 180, RECENT_KEY = 'mb:cmds', RECENTS = 5;
-const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch (e) { return []; } };
+const recent = () => local.json(RECENT_KEY, []);
 
 function lit(text, idx) {
   if (!idx || !idx.length) return text;
   const on = new Set(idx);
-  return [...text].map((c, i) => (on.has(i) ? h('mark', c) : c));
+  let next = 0; // positions count an emoji as two
+  return [...text].map(c => { const at = next; next += c.length; return on.has(at) ? h('mark', c) : c; });
 }
 
 // ---- rows: {el, run, group}
 function places(q) {
   const s = q.replace(/^[@#~]/, ''), here = app.channel;
   const channels = Object.values(store.channels).map(c => {
-    const m = fuzzy(s, c.label + (c.team_id ? ' ' + c.name : ''));
+    const m = fuzzyConversation(s, c, store.person(c.partner));
     if (!m) return null;
     const use = Math.log2(1 + (store.opens[c.id] || 0)), age = c.last_post_at ? Math.max(0, 3 - (Date.now() - c.last_post_at) / 86400000) : 0;
     return { score: m.score * 2 + use * 1.5 + age + (c.mentions ? 6 : c.unread && !c.muted ? 3 : 0) - (c.muted ? 3 : 0) - (c.id === here ? 100 : 0), c, idx: m.idx };
@@ -56,15 +58,15 @@ function commandRows(q) {
   const found = all.map((c, i) => { const m = fuzzy(q, c.title); return m && { c, idx: m.idx, score: q ? m.score : (last.includes(c.id) ? 1000 - last.indexOf(c.id) : -i) }; }).filter(Boolean).sort((a, b) => b.score - a.score);
   return found.map(({ c, idx }) => ({
     group: q ? '' : last.includes(c.id) ? 'Recent' : c.group,
-    run: () => { localStorage.setItem(RECENT_KEY, JSON.stringify([c.id, ...last.filter(x => x !== c.id)].slice(0, RECENTS))); return c.run(); },
+    run: () => { local.set(RECENT_KEY, [c.id, ...last.filter(x => x !== c.id)].slice(0, RECENTS)); return c.run(); },
     el: [h('span.pal-title', lit(c.title, idx)), q && h('span.pal-sub', c.group), c.spec && h('kbd', kbd(c.spec))],
   }));
 }
+const allOf = q => ({ run: () => (isQuestion(q) ? askQuestion(q) : app.go('/search?q=' + encodeURIComponent(q))), el: [icon(isQuestion(q) ? 'sparkles' : 'search'), h('span.pal-title', isQuestion(q) ? 'Ask: ' + q : 'All results for “' + q.trim() + '”')] });
 async function hits(q) {
-  const all = { run: () => (isQuestion(q) ? askQuestion(q) : app.go('/search?q=' + encodeURIComponent(q))), el: [icon(isQuestion(q) ? 'sparkles' : 'search'), h('span.pal-title', isQuestion(q) ? 'Ask: ' + q : 'All results for “' + q.trim() + '”')] };
-  if (isQuestion(q)) return [all];
+  if (isQuestion(q)) return [allOf(q)];
   const d = await api.get('/search?q=' + encodeURIComponent(q) + '&limit=' + HITS);
-  return [all, ...(d.hits || []).map(x => {
+  return [allOf(q), ...(d.hits || []).map(x => {
     const t = h('span.pal-title', snippet(x.post));
     markTerms(t, d.terms);
     return { group: d.note || 'Messages', run: () => openPost(x.post), split: () => splitPost(x.post), el: [h('span.pal-key', '@' + x.post.user), t, h('span.pal-sub', x.path + ' · ' + shortTime(x.post.create_at))] };
@@ -89,7 +91,7 @@ export function openPalette(mode = 'goto', text = '', { onPick = null } = {}) {
     const to = { '>': 'command', '/': 'search' }[input.value[0]];
     if (to && mode === 'goto' && !onPick) { input.value = input.value.slice(1); setMode(to); }
   }
-  function setMode(next) { mode = next; sel = 0; head(); fill(); }
+  function setMode(next) { mode = next; sel = 0; rows = []; head(); fill(); }
   function cycle(d) { if (onPick) return; const i = MODES.findIndex(([id]) => id === mode); setMode(MODES[(i + d + MODES.length) % MODES.length][0]); input.focus(); }
   function head() {
     const [, name, hint] = MODES.find(([id]) => id === mode);
@@ -100,6 +102,7 @@ export function openPalette(mode = 'goto', text = '', { onPick = null } = {}) {
   async function fill() {
     const q = input.value, mine = ++turn;
     clearTimeout(timer);
+    spin.hidden = true;
     if (mode === 'command') { show(commandRows(q.trim())); return; }
     if (mode === 'goto') {
       const found = places(q.trim());
@@ -108,6 +111,7 @@ export function openPalette(mode = 'goto', text = '', { onPick = null } = {}) {
       return;
     }
     if (!q.trim()) { show([], 'Type words, or in: from: before: after: to narrow it down'); return; }
+    show([allOf(q), ...rows.slice(1)]); // enter is for these words now, under it is what was found so far
     timer = setTimeout(async () => {
       spin.hidden = false;
       try { const r = await hits(q); if (mine === turn) show(r); } catch (e) { if (mine === turn) show([], e.message); }

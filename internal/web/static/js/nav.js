@@ -4,7 +4,8 @@ import { h, $, frame } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import { keys, kbd } from './lib/keys.js';
 import { ctxMenu } from './lib/ctxmenu.js';
-import { fuzzy } from './lib/fuzzy.js';
+import { fuzzy, fuzzyConversation } from './lib/fuzzy.js';
+import { local } from './lib/local.js';
 import api from './lib/api.js';
 import bus from './lib/bus.js';
 import { store, prefs } from './store.js';
@@ -17,7 +18,7 @@ import { startDrag, isDragging } from './drag.js';
 const PHONE = matchMedia('(max-width: 700px)'), THINGS = 2;
 // The cursor is on a channel's id, or on a layout: this and its id.
 const LAYOUT = 'layout ';
-let tab = localStorage.getItem('mb:tab') || '', cursor = '', held = null, filter = '', filterInput = null, list = null;
+let tab = local.get('mb:tab'), cursor = '', held = null, filter = '', filterInput = null, list = null;
 
 export const nav = {
   init,
@@ -45,6 +46,9 @@ function init() {
   const w = Number(prefs.get('side.w'));
   if (w) side.style.setProperty('--side-w', w + 'px');
   for (const ev of ['sidebar', 'channel', 'statuses', 'person', 'drafts', 'route', 'stages']) bus.on(ev, repaint);
+  // A tab in the background paints nothing, and that is when the count in its title matters.
+  for (const ev of ['sidebar', 'channel']) bus.on(ev, () => { if (document.hidden) tellTotals(); });
+  PHONE.addEventListener('change', () => document.body.classList.toggle('no-side', PHONE.matches || prefs.get('side') === 'hide'));
   bus.on('prefs', p => { if (p.key === 'side.unread') repaint(); });
   if (!store.tabs.some(t => t.id === tab)) tab = (store.teamTabs()[0] || store.tabs[0] || { id: '' }).id;
   const k = keys.scope('side');
@@ -64,13 +68,13 @@ function current() { return store.tabs.find(t => t.id === tab) || store.tabs[0];
 
 function setTab(id, { open = true } = {}) {
   tab = id;
-  localStorage.setItem('mb:tab', id);
+  local.set('mb:tab', id);
   if (filter) clearFilter();
   repaint();
   if (PHONE.matches) { document.body.classList.remove('no-side'); return; }
   // With a layout on screen a tab only changes the list, to drag something from.
   if (!open || app.route.name === 'layout') return;
-  const last = localStorage.getItem('mb:last:' + id), t = current();
+  const last = local.get('mb:last:' + id), t = current();
   const target = t.channels.includes(last) ? last : t.channels.find(c => store.channel(c) && store.channel(c).type !== 'localdm');
   if (target) openChannel(target, { alone: true }).catch(app.ui.errToast);
 }
@@ -78,8 +82,8 @@ function setTab(id, { open = true } = {}) {
 function reveal(id) {
   const t = current();
   if (!t || !t.channels.includes(id)) { const o = store.tabOf(id); if (o) tab = o.id; }
-  localStorage.setItem('mb:tab', tab);
-  localStorage.setItem('mb:last:' + tab, id);
+  local.set('mb:tab', tab);
+  local.set('mb:last:' + tab, id);
   cursor = id;
   repaint();
 }
@@ -88,7 +92,7 @@ function visible() {
   const t = current();
   if (!t) return [];
   const known = inHeldOrder(t).filter(id => store.channel(id));
-  if (filter) return known.map(id => [id, fuzzy(filter, store.channel(id).label)]).filter(([, m]) => m).sort((a, b) => b[1].score - a[1].score).map(([id]) => id);
+  if (filter) return known.map(id => [id, fuzzyConversation(filter, store.channel(id), store.person(store.channel(id).partner))]).filter(([, m]) => m).sort((a, b) => b[1].score - a[1].score).map(([id]) => id);
   if (prefs.get('side.unread') !== 'on') return known;
   return known.filter(id => { const c = store.channel(id); return (c.unread && !c.muted) || c.mentions || id === app.channel; });
 }
@@ -114,7 +118,8 @@ async function openAt(at) {
 }
 
 function step(d) {
-  const ids = visible(), i = ids.indexOf(app.channel);
+  // A person of a local team one never wrote is skipped: going there starts a conversation.
+  const ids = visible().filter(id => store.channel(id).type !== 'localdm'), i = ids.indexOf(app.channel);
   if (!ids.length) return;
   openChannel(ids[i < 0 ? 0 : (i + d + ids.length) % ids.length], { alone: true }).catch(app.ui.errToast);
 }
@@ -155,6 +160,7 @@ function badge({ unread, mentions }) {
   return unread ? h('span.nav-badge', unread > 99 ? '99+' : String(unread)) : null;
 }
 
+const tellTotals = (feed = store.unreadTotals(Object.keys(store.channels))) => bus.emit('totals', feed);
 function paintTabs() {
   const route = app.route ? app.route.name : '', onChannel = route === 'channel' || route === 'layout';
   const feed = store.unreadTotals(Object.keys(store.channels));
@@ -166,7 +172,7 @@ function paintTabs() {
       href: '#', sys: t.kind === 'dm', first: t.kind === 'dm', on: onChannel && t.id === tab, title: t.kind === 'dm' ? 'Direct messages (' + kbd(keys.first('goto_dm')) + ')' : t.name + ' (alt ' + (teams.indexOf(t) + 1) + ')',
       run: () => setTab(t.id), menu: t.kind === 'dm' ? null : e => tabMenu(e, t),
     }, t.kind === 'dm' ? icon('messages-square') : t.kind === 'local' ? icon('layers') : null, h('span.tab-name', t.kind === 'dm' ? 'Messages' : t.name), badge(store.unreadTotals(t.channels)))));
-  bus.emit('totals', feed);
+  tellTotals(feed);
 }
 function tabMenu(e, t) {
   e.preventDefault();

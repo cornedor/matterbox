@@ -172,15 +172,16 @@ async function leave(id = app.channel) {
   const c = store.channel(id);
   if (c.type === 'P' && !await app.ui.confirm({ title: 'Leave ' + channelTitle(c) + '?', text: 'It is private: someone has to add you to get back in.', ok: 'Leave', danger: true })) return;
   await api.post('/channels/' + id + '/leave');
-  gone(id);
+  forgetChannel(id);
 }
 async function archive(id = app.channel) {
   const c = store.channel(id);
   if (!await app.ui.confirm({ title: 'Archive ' + channelTitle(c) + '?', text: 'Nobody can write in it any more. An administrator can bring it back.', ok: 'Archive', danger: true })) return;
   await api.del('/channels/' + id);
-  gone(id);
+  forgetChannel(id);
 }
-function gone(id) {
+// forgetChannel takes a channel that is gone off the screen and out of the layouts.
+export function forgetChannel(id) {
   if (app.route.name === 'channel' && app.route.params.id === id) app.go('/feed');
   const s = app.route.name === 'layout' && layouts.get(app.route.params.id);
   layouts.forget(id);

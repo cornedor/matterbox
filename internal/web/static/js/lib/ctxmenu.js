@@ -21,9 +21,9 @@ export function ctxMenu(items, x, y, { head = null } = {}) {
     for (const l of levels) l.el.remove();
     window.removeEventListener('keydown', onKey, true);
     document.removeEventListener('pointerdown', onDown, true);
-    window.removeEventListener('resize', close);
+    window.removeEventListener('resize', onResize);
     window.removeEventListener('blur', close);
-    document.removeEventListener('scroll', onScroll, true);
+    for (const ev of ['wheel', 'touchmove']) document.removeEventListener(ev, onDown, true);
     if (back && back.focus && document.contains(back)) back.focus({ preventScroll: true });
   }
   const pick = it => it && it !== '-' && !it.disabled;
@@ -104,18 +104,24 @@ export function ctxMenu(items, x, y, { head = null } = {}) {
       // a letter goes to the next item starting with it
       const n = lv.items.length, l = k.toLowerCase();
       for (let j = 1; j <= n; j++) { const i = (lv.sel + j) % n, it = lv.items[i]; if (pick(it) && it.label.toLowerCase().startsWith(l)) { setSel(lv, i); break; } }
-    } else return;
+    } else {
+      if (!['Shift', 'Control', 'Alt', 'Meta'].includes(k)) close(); // a shortcut, for what is under the menu
+      return;
+    }
     e.preventDefault(); e.stopPropagation();
   }
   function onDown(e) { if (!levels.some(l => l.el.contains(e.target))) close(); }
-  function onScroll(e) { if (!levels.some(l => l.el.contains(e.target))) close(); }
+  // Only a resize to another width: on a phone the keyboard that goes away changes the height.
+  const width = window.innerWidth;
+  function onResize() { if (window.innerWidth !== width) close(); }
 
   open(items, 0, x, y, null, head);
   window.addEventListener('keydown', onKey, true); // before lib/keys.js on document: esc closes the menu, not the panel
   document.addEventListener('pointerdown', onDown, true);
-  window.addEventListener('resize', close);
+  window.addEventListener('resize', onResize);
   window.addEventListener('blur', close);
-  document.addEventListener('scroll', onScroll, true);
+  // Not the scroll event: a message that comes in scrolls the page too.
+  for (const ev of ['wheel', 'touchmove']) document.addEventListener(ev, onDown, { capture: true, passive: true });
   levels[0].el.focus({ preventScroll: true });
   shown = { close };
   return shown;
