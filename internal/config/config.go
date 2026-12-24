@@ -452,6 +452,9 @@ type ListenConfig struct {
 type RuleConfig struct {
 	// Name labels the rule in the daemon log (optional).
 	Name string `yaml:"name,omitempty"`
+	// Disabled keeps the rule in the file without running it. When every rule
+	// is disabled the built-in one applies, as with no rules at all.
+	Disabled bool `yaml:"disabled,omitempty"`
 	// Stop halts evaluation of later rules once this one matches.
 	Stop bool `yaml:"stop,omitempty"`
 	// On lists the events the rule reacts to: message (the default), edit,
@@ -1345,16 +1348,8 @@ func Save(cfg *Config) error {
 // from the caller's perspective: the UI fires this after each reorder and
 // ignores the error, since a failed write only loses the new ordering.
 func SaveTeamOrder(order []string) error {
-	cfg, err := Load()
-	if err != nil {
-		return err
-	}
-	cfg.TeamOrder = order
-	p, err := Path()
-	if err != nil {
-		return err
-	}
-	return writeConfig(p, cfg)
+	_, err := Update(func(cfg *Config) error { cfg.TeamOrder = order; return nil })
+	return err
 }
 
 // SaveTelemetry persists the telemetry consent (and its anonymous id), leaving
@@ -1363,16 +1358,8 @@ func SaveTeamOrder(order []string) error {
 // drifted from the file, and a consent flag is the last thing that should drag
 // unrelated stale values back to disk.
 func SaveTelemetry(t TelemetryConfig) error {
-	cfg, err := Load()
-	if err != nil {
-		return err
-	}
-	cfg.Telemetry = t
-	p, err := Path()
-	if err != nil {
-		return err
-	}
-	return writeConfig(p, cfg)
+	_, err := Update(func(cfg *Config) error { cfg.Telemetry = t; return nil })
+	return err
 }
 
 // SaveImageClick persists the image_click setting (preview / open / download /
@@ -1380,16 +1367,8 @@ func SaveTelemetry(t TelemetryConfig) error {
 // shape as SaveTeamOrder: the TUI may have drifted from the file, and a single
 // preference change must not rewrite unrelated stale values.
 func SaveImageClick(action string) error {
-	cfg, err := Load()
-	if err != nil {
-		return err
-	}
-	cfg.ImageClick = action
-	p, err := Path()
-	if err != nil {
-		return err
-	}
-	return writeConfig(p, cfg)
+	_, err := Update(func(cfg *Config) error { cfg.ImageClick = action; return nil })
+	return err
 }
 
 // writeConfig serialises a config to disk with a small header so the file

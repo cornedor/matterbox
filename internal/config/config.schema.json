@@ -737,6 +737,11 @@
           "type": "string",
           "description": "Labels the rule in the daemon log (optional)."
         },
+        "disabled": {
+          "type": "boolean",
+          "description": "Keep the rule in the file without running it. When every rule is disabled the built-in one applies, as with no rules at all.",
+          "default": false
+        },
         "stop": {
           "type": "boolean",
           "description": "Halt evaluation of later rules once this one matches.",

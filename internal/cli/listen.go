@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -14,6 +19,7 @@ import (
 
 	"matterbox/internal/chat"
 	"matterbox/internal/config"
+	"matterbox/internal/control"
 	"matterbox/internal/embed"
 	"matterbox/internal/listen"
 	"matterbox/internal/store"
@@ -130,7 +136,7 @@ func runListen(ctx context.Context, out io.Writer, notifySelf bool) error {
 	// startup error, not a rule that silently never fires. Empty leaves
 	// opts.Rules nil — the daemon then synthesises the built-in notification
 	// rule from the Notify* options below.
-	rules, err := listen.CompileRules(ruleSpecs(cfg.Rules))
+	rules, err := listen.CompileRules(listen.RuleSpecs(cfg.Rules))
 	if err != nil {
 		return fmt.Errorf("rules: %w", err)
 	}
@@ -196,7 +202,17 @@ func runListen(ctx context.Context, out io.Writer, notifySelf bool) error {
 	// every cache, which is a lot of ceremony for a changed regexp — and enough
 	// friction that rules don't get iterated on. A bad config leaves the running
 	// rules untouched: a typo must never disarm a working daemon.
-	go watchReloads(ctx, eng, logger)
+	d := &daemon{eng: eng, log: logger, state: control.Daemon{
+		PID: os.Getpid(), Version: versionName(stamp), Started: time.Now(), Rules: len(rules), Options: cfg.DaemonOptions(),
+	}}
+	go d.watchReloads(ctx)
+	if path, err := control.DaemonPath(); err != nil {
+		logger.Printf("matterbox listen: no control socket: %v", err)
+	} else if stop, err := d.serve(path); err != nil {
+		logger.Printf("matterbox listen: no control socket: %v", err)
+	} else {
+		defer stop()
+	}
 
 	if err := eng.Run(ctx); err != nil && ctx.Err() == nil {
 		return err
@@ -205,8 +221,18 @@ func runListen(ctx context.Context, out io.Writer, notifySelf bool) error {
 	return nil
 }
 
+// daemon is the running daemon as others see it: what its socket answers, and
+// the reload a signal or the socket asks for.
+type daemon struct {
+	eng *listen.Engine
+	log *log.Logger
+
+	mu    sync.Mutex // one reload at a time
+	state control.Daemon
+}
+
 // watchReloads swaps the daemon's rules on every SIGHUP until ctx is cancelled.
-func watchReloads(ctx context.Context, eng *listen.Engine, logger *log.Logger) {
+func (d *daemon) watchReloads(ctx context.Context) {
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
@@ -215,123 +241,71 @@ func watchReloads(ctx context.Context, eng *listen.Engine, logger *log.Logger) {
 		case <-ctx.Done():
 			return
 		case <-hup:
-			reloadRules(eng, logger)
+			d.reload()
 		}
 	}
 }
 
-// reloadRules recompiles the config's rules and installs them. Every failure
-// path keeps the current ruleset and says so, so a half-written config can't
-// leave the daemon running no rules at all.
-func reloadRules(eng *listen.Engine, logger *log.Logger) {
+// reload recompiles the config's rules and installs them. Every failure path
+// keeps the current ruleset and says so, so a half-written config can't leave
+// the daemon running no rules at all.
+func (d *daemon) reload() control.Daemon {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	cfg, err := config.Load()
-	if err != nil {
-		logger.Printf("matterbox listen: reload failed, rules unchanged: %v", err)
-		return
+	var rules []listen.Rule
+	if err == nil {
+		rules, err = listen.CompileRules(listen.RuleSpecs(cfg.Rules))
 	}
-	rules, err := listen.CompileRules(ruleSpecs(cfg.Rules))
 	if err != nil {
-		logger.Printf("matterbox listen: reload failed, rules unchanged: rules: %v", err)
-		return
+		d.log.Printf("matterbox listen: reload failed, rules unchanged: %v", err)
+		d.state.Error = err.Error()
+		return d.state
 	}
-	eng.SetRules(rules)
-	logger.Printf("matterbox listen: reloaded — rules=%s", rulesState(len(rules)))
+	d.eng.SetRules(rules)
+	d.state.Rules, d.state.Error = len(rules), ""
+	d.log.Printf("matterbox listen: reloaded — rules=%s", rulesState(len(rules)))
+	return d.state
 }
 
-// ruleSpecs maps the config's YAML rule structs to the listen package's
-// pre-compilation specs, keeping the config package a leaf (no dependency on
-// internal/listen).
-func ruleSpecs(cfg []config.RuleConfig) []listen.RuleSpec {
-	specs := make([]listen.RuleSpec, len(cfg))
-	for i, r := range cfg {
-		actions := make([]listen.ActionSpec, len(r.Actions))
-		for j, a := range r.Actions {
-			actions[j] = listen.ActionSpec{
-				Type:      a.Type,
-				Summarize: a.Summarize,
-				Urgent:    a.Urgent,
-				ChatID:    a.ChatID,
-				Command:   a.Command,
-				URL:       a.URL,
-				Headers:   a.Headers,
-				Emoji:     a.Emoji,
-				Text:      a.Text,
-				Channel:   a.Channel,
-				Thread:    a.Thread,
-				Key:       a.Key,
-				Value:     a.Value,
-				By:        a.By,
-			}
-		}
-		specs[i] = listen.RuleSpec{
-			Name:    r.Name,
-			Stop:    r.Stop,
-			On:      []string(r.On),
-			Match:   matchSpec(r.Match),
-			Actions: actions,
-		}
-		if r.Schedule != nil {
-			specs[i].Schedule = &listen.ScheduleSpec{Cron: r.Schedule.Cron, Every: r.Schedule.Every}
-		}
-	}
-	return specs
+func (d *daemon) status() control.Daemon {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.state
 }
 
-// matchSpec maps a config match (recursing into not:) to the listen form.
-func matchSpec(m config.RuleMatchConfig) listen.MatchSpec {
-	spec := listen.MatchSpec{
-		Channels:     []string(m.Channel),
-		Teams:        []string(m.Team),
-		Authors:      []string(m.Author),
-		Message:      m.Message,
-		Mention:      m.Mention,
-		DM:           m.DM,
-		FromMe:       m.FromMe,
-		HasFile:      m.HasFile,
-		IsThread:     m.IsThread,
-		Viewing:      m.Viewing,
-		Following:    m.Following,
-		Emoji:        []string(m.Emoji),
-		Reactors:     []string(m.Reactor),
-		ChannelTypes: []string(m.ChannelType),
-		FromBot:      m.FromBot,
+// serve answers on the daemon's socket until stop: whether it runs and with how
+// many rules, and a reload that says how it went — what a signal can't do.
+func (d *daemon) serve(path string) (stop func(), err error) {
+	ln, err := control.Listen(path)
+	if err != nil {
+		return nil, err
 	}
-	if m.Time != nil {
-		spec.Time = &listen.TimeSpec{After: m.Time.After, Before: m.Time.Before, Days: []string(m.Time.Days)}
-	}
-	if m.Not != nil {
-		not := matchSpec(*m.Not)
-		spec.Not = &not
-	}
-	if m.Frequency != nil {
-		spec.Frequency = &listen.FrequencySpec{
-			Count:  m.Frequency.Count,
-			Within: m.Frequency.Within,
-			By:     m.Frequency.By,
-		}
-	}
-	if m.Cooldown != nil {
-		spec.Cooldown = &listen.CooldownSpec{
-			Every: m.Cooldown.Every,
-			By:    m.Cooldown.By,
-		}
-	}
-	if len(m.State) > 0 {
-		spec.State = make([]listen.StateCondSpec, len(m.State))
-		for i, c := range m.State {
-			spec.State[i] = listen.StateCondSpec{
-				Key:    c.Key,
-				Exists: c.Exists,
-				Eq:     c.Eq,
-				Ne:     c.Ne,
-				Gt:     c.Gt,
-				Gte:    c.Gte,
-				Lt:     c.Lt,
-				Lte:    c.Lte,
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return // closed by stop
 			}
+			go d.answer(conn)
 		}
+	}()
+	return func() { _ = ln.Close() }, nil // closing removes the file
+}
+
+func (d *daemon) answer(conn net.Conn) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	sc := bufio.NewScanner(conn)
+	if !sc.Scan() {
+		return
 	}
-	return spec
+	switch strings.TrimSpace(sc.Text()) {
+	case control.VerbReload:
+		_ = json.NewEncoder(conn).Encode(d.reload())
+	case control.VerbStatus:
+		_ = json.NewEncoder(conn).Encode(d.status())
+	}
 }
 
 // rulesState renders the rule count for the startup log: "default (built-in

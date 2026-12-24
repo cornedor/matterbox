@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -39,10 +38,7 @@ func ServeControlSocket(p *tea.Program) func() {
 // socket path and the program's send func directly, so a test can exercise the
 // round-trip without a real tea.Program or the user's real config dir.
 func serveControlAt(path string, send func(tea.Msg)) func() {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return func() {}
-	}
-	ln, err := listenReclaim(path)
+	ln, err := control.Listen(path)
 	if err != nil {
 		return func() {}
 	}
@@ -59,23 +55,6 @@ func serveControlAt(path string, send func(tea.Msg)) func() {
 		ln.Close()
 		os.Remove(path)
 	}
-}
-
-// listenReclaim binds the unix socket, reclaiming a stale one left by a crashed
-// instance: if the existing socket answers a dial a live TUI owns it (return
-// the bind error so the new instance backs off), otherwise the dead file is
-// removed and the bind retried.
-func listenReclaim(path string) (net.Listener, error) {
-	ln, err := net.Listen("unix", path)
-	if err == nil {
-		return ln, nil
-	}
-	if c, derr := net.Dial("unix", path); derr == nil {
-		c.Close()
-		return nil, err // a live instance already owns it
-	}
-	os.Remove(path)
-	return net.Listen("unix", path)
 }
 
 // handleControlConn reads newline-delimited commands from one connection:

@@ -12,7 +12,7 @@ import (
 
 func compileTestRules(t *testing.T, cfg []config.RuleConfig) []listen.Rule {
 	t.Helper()
-	rules, err := listen.CompileRules(ruleSpecs(cfg))
+	rules, err := listen.CompileRules(listen.RuleSpecs(cfg))
 	if err != nil {
 		t.Fatalf("CompileRules: %v", err)
 	}
@@ -37,7 +37,7 @@ func TestRuleSpecsMapNewFields(t *testing.T) {
 		},
 		Actions: []config.RuleActionConfig{{Type: "log"}},
 	}}
-	specs := ruleSpecs(cfg)
+	specs := listen.RuleSpecs(cfg)
 	m := specs[0].Match
 	if len(specs[0].On) != 1 || specs[0].On[0] != "reaction" {
 		t.Errorf("on = %v", specs[0].On)
