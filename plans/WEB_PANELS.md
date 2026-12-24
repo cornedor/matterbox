@@ -1,6 +1,6 @@
 # Web: panels, layouts, viewer, link previews
 
-Status: built on the branch `web-panels`, not merged. `docs/web.md` tells what it does for the
+Status: built. `docs/web.md` tells what it does for the
 user; this is what was decided and why.
 
 ## Panels and layouts
