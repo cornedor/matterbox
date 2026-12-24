@@ -180,6 +180,7 @@ app.edit = p => {
 };
 // listOf is the list of messages above a composer.
 function listOf(composer) {
+  if (composer.list) return composer.list; // in a card of the feed
   const t = threadViews().find(x => x.composer === composer);
   if (t) return t.list;
   const pane = app.stage && app.stage.panes.find(x => x.view.composer === composer);
@@ -335,9 +336,10 @@ function dropZone() {
   const target = e => {
     const at = e.target.closest ? e.target : null, pane = at && at.closest('.pane');
     if (at && at.closest('#panel') && panel.kind === 'thread') return panel.view.composer;
-    return (pane && app.stage && app.stage.pane(pane.dataset.key).view.composer) || app.composer;
+    const card = at && app.cardComposer && at.closest('.feed-card');
+    return card ? app.cardComposer(card.dataset.channel, true) : (pane && app.stage && app.stage.pane(pane.dataset.key).view.composer) || app.composer;
   };
-  document.addEventListener('dragenter', e => { if (hasFiles(e) && app.composer) { depth++; document.body.classList.add('dropping'); } });
+  document.addEventListener('dragenter', e => { if (hasFiles(e) && (app.composer || app.cardComposer)) { depth++; document.body.classList.add('dropping'); } });
   document.addEventListener('dragleave', e => { if (hasFiles(e) && --depth <= 0) { depth = 0; document.body.classList.remove('dropping'); } });
   document.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
   document.addEventListener('drop', e => {

@@ -1221,4 +1221,12 @@ func TestLastFromOthers(t *testing.T) {
 			t.Errorf("limit %d: %d messages, want %d", limit, len(got), want)
 		}
 	}
+	mine := []*model.Post{{Id: "1", UserId: "me"}, {Id: "2", UserId: "me"}}
+	if got := lastFromOthers(mine, "me", 1); len(got) != 1 || got[0].Id != "2" {
+		t.Errorf("only my own: %v, want the last", got)
+	}
+	mine[0].AddProp("from_webhook", "true")
+	if got := lastFromOthers(mine, "me", 1); len(got) != 2 {
+		t.Errorf("a webhook of mine: %d messages, want it and what follows", len(got))
+	}
 }

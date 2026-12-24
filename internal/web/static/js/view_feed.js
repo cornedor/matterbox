@@ -33,9 +33,10 @@ const isUnread = g => { const c = store.channel(g.channel_id); return !!c && c.u
 export function mountFeed(_, host, bar) {
   const k = keys.scope('feed', { when: outsideSide }), list = h('div.feed-list'), above = h('button.btn.feed-above', { type: 'button', hidden: true, onclick: toNew });
   const box = h('div.page.feed', { tabindex: -1 }, h('div.feed-top', above), list), cur = cursorList(host), cards = new Map(), heads = SECTIONS.map(name => h('h2.feed-sec', name));
-  // ticked is when a card was read here, by number: an answer to an earlier question still has it.
-  const ticked = new Map(), dirty = new Set(), fresh = new Set();
-  let groups = [], isMutedShown = prefs.get('feed.muted', store.settings.feed_show_muted ? 'on' : 'off') === 'on', isGone = false, isLoaded = false, failed = '', asked = 0, timer = 0, undo = null, isPointing = false;
+  // known is the number of the last question a conversation was answered by, or read after: older answers don't count.
+  const known = new Map(), dirty = new Set(), fresh = new Set();
+  const undos = [];
+  let groups = [], isMutedShown = prefs.get('feed.muted', store.settings.feed_show_muted ? 'on' : 'off') === 'on', isGone = false, isLoaded = false, failed = '', asked = 0, allKnown = 0, timer = 0, isPointing = false;
   host.replaceChildren(box);
   app.showMuted = isMutedShown;
 
@@ -44,24 +45,27 @@ export function mountFeed(_, host, bar) {
     const turn = ++asked, q = new URLSearchParams(only.map(id => ['channel', id]));
     if (isMutedShown) q.set('muted', '1');
     try {
-      const got = await api.get('/feed' + (q.size ? '?' + q : ''));
+      const got = await api.get('/feed' + (q.size ? '?' + q : ''), {}); // not shared: what came in since the same question was asked counts
       if (isGone) return;
       failed = '';
-      take(got.filter(g => !(ticked.get(g.channel_id) >= turn)), only);
+      take(got, only, turn);
     } catch (e) {
       if (isGone) return;
       if (isLoaded) app.ui.errToast(e); else { failed = e.message; paint(); }
     }
   }
   // take puts the server's answer in place. A card stays where it is, and a new one goes on top of its section.
-  function take(got, only) {
-    const now = new Map(got.map(g => [g.channel_id, g])), asksAll = !only.length, isFirst = !isLoaded;
+  function take(got, only, turn) {
+    const isOld = id => Math.max(allKnown, known.get(id) || 0) > turn, asksAll = !only.length, isFirst = !isLoaded;
+    const now = new Map(got.filter(g => !isOld(g.channel_id)).map(g => [g.channel_id, g]));
     const old = groups.flatMap(g => {
       const next = now.get(g.channel_id);
       now.delete(g.channel_id);
       if (next) return [merged(g, next)];
-      return (asksAll || only.includes(g.channel_id)) && !g.isRead && !isBusy(g) ? [] : [g];
+      if (isOld(g.channel_id) || !(asksAll || only.includes(g.channel_id)) || g.isRead) return [g];
+      return isBusy(g) ? [asRead(g)] : [];
     });
+    if (asksAll) allKnown = Math.max(allKnown, turn); else for (const id of only) if (!isOld(id)) known.set(id, turn);
     const added = [...now.values()].map(g => ({ ...g, section: sectionOf(g) }));
     if (!isFirst) for (const g of added) fresh.add(g.channel_id);
     groups = [...added, ...old].map((g, i) => [g, i]).sort(([a, i], [b, j]) => a.section - b.section || i - j).map(([g]) => g);
@@ -71,9 +75,11 @@ export function mountFeed(_, host, bar) {
   }
   // merged keeps what was written here, and what was read and answered.
   function merged(old, next) {
-    const has = new Set(next.posts.map(p => p.id)), stays = old.posts.filter(p => !has.has(p.id) && !p.delete_at && (p.pending || p.user_id === store.me || old.isRead));
-    return { ...next, section: old.section, context: old.isRead ? old.context : next.context, roots: [...(next.roots || []), ...(old.roots || [])], posts: [...stays, ...next.posts].sort(byTime) };
+    if (next.failed) return { ...old, unread: next.unread, mention: next.mention, isRead: false };
+    const has = new Set(next.posts.map(p => p.id)), stays = old.posts.filter(p => !has.has(p.id) && !p.delete_at && (p.pending || p.kind === 'ephemeral' || p.user_id === store.me || old.isRead));
+    return { ...next, section: old.section, context: old.isRead ? old.context : next.context, roots: [...new Map([...(old.roots || []), ...(next.roots || [])].map(p => [p.id, p])).values()], posts: [...stays, ...next.posts].sort(byTime) };
   }
+  const asRead = g => ({ ...g, isRead: true, unread: 0, mention: false });
   const isBusy = g => { const c = cards.get(g.channel_id); return !!c && !!c.writer && !c.writer.isIdle(); };
   const live = follow(posts => {
     const now = new Map(posts.map(p => [p.id, p])), swap = l => (l || []).map(p => now.get(p.id) || p);
@@ -86,17 +92,21 @@ export function mountFeed(_, host, bar) {
   // touch asks again for one conversation, a moment later: a message brings more than one event.
   function touch(id) {
     const c = store.channel(id);
-    if (!c || (c.muted && !isMutedShown && !groups.some(g => g.channel_id === id))) return;
+    if (!c || c.type === 'combined' || (c.muted && !isMutedShown && !groups.some(g => g.channel_id === id))) return;
     dirty.add(id);
     if (!timer) timer = setTimeout(() => { timer = 0; const ids = [...dirty]; dirty.clear(); if (ids.length) load(ids); }, REFRESH_MS);
   }
   function onState(c) {
     const g = groups.find(x => x.channel_id === c.id);
     if (c.unread + c.mentions > 0) { touch(c.id); return; }
+    known.set(c.id, ++asked);
     if (!g || g.isRead) return;
     // Answering in a conversation reads it: the card stays, with the answer in it.
-    if (g.posts.some(p => p.pending || p.isSent) || isBusy(g)) change(c.id, () => ({ isRead: true, unread: 0, mention: false })); else drop([g]);
+    if (g.posts.some(p => p.pending || p.isSent) || isBusy(g)) change(c.id, asRead); else drop([g]);
   }
+
+  // onSidebar finds conversations that are new here: those have no event of their own.
+  function onSidebar() { for (const c of Object.values(store.channels)) if (c.unread + c.mentions > 0 && !groups.some(g => g.channel_id === c.id)) touch(c.id); }
 
   // ---- ticking off
   const next = g => { const i = groups.indexOf(g); return groups[i + 1] || groups[i - 1]; };
@@ -104,10 +114,12 @@ export function mountFeed(_, host, bar) {
   function drop(gone) {
     const at = cur.row && gone.includes(cur.row.group) ? next(cur.row.group) : null, card = at && cards.get(at.channel_id), was = gone.length === 1 && cards.get(gone[0].channel_id);
     const top = was && Math.max(was.el.getBoundingClientRect().top, host.getBoundingClientRect().top + 8);
+    const hadFocus = gone.some(g => { const c = cards.get(g.channel_id); return !!c && c.el.contains(document.activeElement); });
     groups = groups.filter(g => !gone.includes(g));
     for (const g of gone) fresh.delete(g.channel_id);
     watch();
     paint(!card);
+    if (hadFocus) box.focus({ preventScroll: true });
     if (!card || !card.el.isConnected) return;
     const row = card.el.querySelector('.msg');
     if (row) cur.pick(row);
@@ -123,10 +135,9 @@ export function mountFeed(_, host, bar) {
     if (unread.length) tick(groups, () => api.post('/channels/view-all', { muted: isMutedShown }), plural(unread.length, 'conversation') + ' marked as read');
   }
   async function tick(gone, send, text) {
-    const was = groups, note = () => { for (const g of gone) ticked.set(g.channel_id, ++asked); };
+    const was = groups, note = () => { for (const g of gone) known.set(g.channel_id, ++asked); };
     const back = () => {
       const isBack = new Set(gone.filter(g => !groups.some(x => x.channel_id === g.channel_id)));
-      for (const g of gone) ticked.delete(g.channel_id);
       groups = [...was.map(g => groups.find(x => x.channel_id === g.channel_id) || (isBack.has(g) ? g : null)).filter(Boolean), ...groups.filter(g => !was.some(x => x.channel_id === g.channel_id))];
       watch();
       paint();
@@ -137,19 +148,20 @@ export function mountFeed(_, host, bar) {
     drop(gone);
     const sent = send();
     let close = () => {};
+    const forget = () => { const i = undos.indexOf(mine); if (i >= 0) undos.splice(i, 1); return i >= 0; };
     const mine = async () => {
-      if (undo !== mine) return;
-      undo = null;
+      if (!forget()) return;
       close();
       if (!isGone) back();
       const unread = gone.filter(g => g.first && !g.isRead);
       try { await sent; await Promise.all(unread.map(g => api.post('/posts/' + g.first + '/unread'))); } catch (e) { app.ui.errToast(e); }
       if (!isGone && unread.length) load(unread.map(g => g.channel_id));
     };
-    undo = mine;
+    undos.push(mine);
     close = app.ui.toast(text, { kind: 'ok', ms: UNDO_MS, action: { label: 'Undo', run: mine } });
-    setTimeout(() => { if (undo === mine) undo = null; }, UNDO_MS);
-    try { await sent; note(); } catch (e) { close(); if (undo === mine) undo = null; if (!isGone) back(); app.ui.errToast(e); }
+    setTimeout(forget, UNDO_MS);
+    // What came in meanwhile was asked for too early to count.
+    try { await sent; note(); if (!isGone) for (const g of gone) if (isUnread(g)) touch(g.channel_id); } catch (e) { close(); if (forget() && !isGone) back(); app.ui.errToast(e); }
   }
 
   // ---- writing
@@ -162,15 +174,17 @@ export function mountFeed(_, host, bar) {
       const id = g.channel_id, to = under && under.user_id !== store.me ? under.user : '';
       const composer = new Composer({ channel: id, root, placeholder: root ? 'Reply' + (to ? ' to ' + to : '') + ' in the thread…' : 'Message ' + nameOf(g) + '…',
         onPending: body => { const p = pendingPost([], { ...body, channel_id: id }); change(id, x => ({ posts: [...x.posts, p] })); el.scrollIntoView({ block: 'nearest' }); return p; },
-        onSent: (pending, p) => { if (!isGone) change(id, x => ({ posts: [...x.posts.filter(y => y.id !== pending.id && !(p && y.id === p.id)), ...(p ? [{ ...p, isSent: true }] : [])].sort(byTime) })); if (p && root && card.writer && card.writer.composer === composer) card.writer.close(); },
+        onSent: (pending, p) => { if (!isGone) change(id, x => ({ posts: [...x.posts.filter(y => !(pending && y.id === pending.id) && !(p && y.id === p.id)), ...(p ? [{ ...p, isSent: true }] : [])].sort(byTime) })); },
         onLeave: () => { card.writer.close(); box.focus({ preventScroll: true }); } });
+      // The messages above the field: for the up arrow, and for what only you get to see.
+      composer.list = { get posts() { return (groups.find(x => x.channel_id === id) || { posts: [] }).posts.filter(p => !root || p.root_id === root || p.id === root); }, merge: more => change(id, x => ({ posts: [...x.posts, ...more] })) };
       const el = h('div.feed-write', composer.el);
-      card.writer = { root, composer, el, under: under ? under.id : '', isIdle: () => !composer.text.trim() && !composer.files.length && !composer.editing,
+      card.writer = { root, composer, el, under: under ? under.id : '', isIdle: () => !el.contains(document.activeElement) && !composer.isRunning && !composer.busy && !composer.text.trim() && !composer.files.length && !composer.editing,
         close() { if (card.writer && card.writer.el === el) card.writer = null; const hadFocus = el.contains(document.activeElement); composer.dispose(); el.remove(); if (isGone || cards.get(id) !== card) return; paint(); if (hadFocus) box.focus({ preventScroll: true }); } };
       paint();
       if (under && !edit && under.root_id) composer.replyTo(under);
     }
-    if (edit) card.writer.composer.edit(edit); else card.writer.composer.focus();
+    if (edit) card.writer.composer.edit(edit); else { if (card.writer.composer.editing) card.writer.composer.cancel(); card.writer.composer.focus(); }
     card.writer.el.scrollIntoView({ block: 'nearest' });
   }
   const groupOf = p => groups.find(g => g.channel_id === p.channel_id);
@@ -217,7 +231,8 @@ export function mountFeed(_, host, bar) {
     items.push(...card.oldRows);
     const last = g.posts.length - SHOWN, isHidden = (p, i) => !card.isAll && last >= HIDE && i < last && !p.pending && !/class="[^"]*\bmention me\b/.test(p.html || '') && !(card.writer && card.writer.under === p.id);
     const hidden = g.posts.filter(isHidden).length;
-    if (hidden || g.posts.length < g.unread) items.push(more(g, card, hidden));
+    const isPart = !g.isRead && !!g.first && g.posts.length > 0 && !g.posts.some(p => p.id === g.first);
+    if (hidden || isPart) items.push(more(g, card, hidden));
     let before = null;
     g.posts.forEach((p, i) => {
       if (isHidden(p, i)) { before = null; return; }
@@ -231,7 +246,7 @@ export function mountFeed(_, host, bar) {
       if (card.writer && card.writer.under === p.id) items.push(card.writer.el);
       before = p;
     });
-    if (!g.posts.length) items.push(h('button.feed-more', { type: 'button', onclick: () => openCard(g) }, 'Open the conversation to see what is new'));
+    if (!g.posts.length) items.push(h('button.feed-more', { type: 'button', onclick: () => (g.failed ? load([g.channel_id]) : openCard(g)) }, g.failed ? 'The messages could not be loaded. Try again' : 'Open the conversation to see what is new'));
     if (card.writer && !items.includes(card.writer.el)) items.push(...(card.writer.root ? [card.writer.el] : []));
     card.rows = rows;
     sync(card.body, items);
@@ -246,7 +261,7 @@ export function mountFeed(_, host, bar) {
   }
   function more(g, card, hidden) {
     // What the server left out as well is only in the conversation itself.
-    const rest = Math.max(0, g.unread - g.posts.filter(p => p.user_id !== store.me).length), run = hidden ? () => { card.isAll = true; paint(); } : () => (g.first ? api.get('/posts/' + g.first).then(openPost) : openChannel(g.channel_id)).catch(app.ui.errToast);
+    const rest = Math.max(1, g.unread - g.posts.filter(p => p.user_id !== store.me && p.kind !== 'ephemeral').length), run = hidden ? () => { card.isAll = true; paint(); } : () => (g.first ? api.get('/posts/' + g.first).then(openPost) : openChannel(g.channel_id)).catch(app.ui.errToast);
     if (!card.more || card.more.n !== hidden + '/' + rest) Object.assign(card, { more: { n: hidden + '/' + rest, el: h('button.feed-more', { type: 'button', onclick: run }, icon(hidden ? 'chevron-down' : 'corner-down-right'), hidden ? 'Show ' + plural(hidden, 'earlier message') : plural(rest, 'earlier message') + ' in the conversation') } });
     return card.more.el;
   }
@@ -324,7 +339,7 @@ export function mountFeed(_, host, bar) {
     const at = find(e);
     if (!at) return;
     cur.pick(at.el);
-    if (e.defaultPrevented || String(window.getSelection()) || e.target.closest(OWN_CLICK) || at.post.pending) return;
+    if (e.defaultPrevented || String(window.getSelection()) || e.target.closest(OWN_CLICK) || at.post.pending || at.post.kind === 'ephemeral') return;
     openPost(at.post).catch(app.ui.errToast);
   };
   box.oncontextmenu = e => {
@@ -342,7 +357,7 @@ export function mountFeed(_, host, bar) {
   const opts = { group: 'Feed' }, post = () => cur.row && cur.row.post;
   // step goes to the conversation before or after this one.
   function step(d) {
-    const i = cur.row ? groups.findIndex(g => g.channel_id === cur.row.group.channel_id) : -1, g = groups[Math.max(0, Math.min(groups.length - 1, i + d))], card = g && cards.get(g.channel_id), first = card && card.el.querySelector('.msg');
+    const full = groups.filter(g => g.posts.length), i = cur.row ? full.findIndex(g => g.channel_id === cur.row.group.channel_id) : -1, g = full[Math.max(0, Math.min(full.length - 1, i + d))], card = g && cards.get(g.channel_id), first = card && card.el.querySelector('.msg');
     if (!first) return;
     cur.pick(first);
     host.scrollTop += card.el.getBoundingClientRect().top - host.getBoundingClientRect().top - 8;
@@ -352,13 +367,15 @@ export function mountFeed(_, host, bar) {
   k.act('feed_reply', () => post() && own.reply_in_thread(post()), { ...opts, bar: 'reply' });
   k.act('compose', () => post() && write(groupOf(post())), { ...opts, bar: 'write', desc: 'write in the conversation' });
   k.act('feed_mark_all_read', all, { ...opts, bar: 'all read' });
-  k.act('undo', () => undo && undo(), { ...opts, desc: 'undo marking as read', when: () => !!undo, bar: 'undo' });
+  k.act('undo', () => undos.length && undos[undos.length - 1](), { ...opts, desc: 'undo marking as read', when: () => undos.length > 0, bar: 'undo' });
   k.act('feed_toggle_muted', toggleMuted, opts).act('refresh', () => load(), { ...opts, hidden: true });
   bindActions(k, post, { skip: ['open_thread', 'reply_in_thread', 'react'], bar: false, own, element: () => cur.row && cur.row.el });
 
   const onScroll = frame(() => { if (!isGone) paintAbove(); });
   host.addEventListener('scroll', onScroll, { passive: true });
-  const offs = [bus.on('post', d => touch(d.post.channel_id)), bus.on('post_deleted', p => touch(p.channel_id)), bus.on('channel', onState), bus.on('resync', () => load())];
+  const offs = [bus.on('post', d => touch(d.post.channel_id)), bus.on('post_deleted', p => touch(p.channel_id)), bus.on('channel', onState), bus.on('sidebar', onSidebar), bus.on('resync', () => load())];
+  // cardComposer is the field of a card, for what is not its own doing: a file dropped on it, a message that was not sent.
+  app.cardComposer = (id, opens) => { const g = groups.find(x => x.channel_id === id), c = g && cards.get(id); if (c && !c.writer && opens) write(g); return c && c.writer ? c.writer.composer : null; };
 
   if (kept && kept.isMutedShown === isMutedShown) {
     groups = kept.groups.filter(isUnread);
@@ -375,6 +392,7 @@ export function mountFeed(_, host, bar) {
       const r = cur.row;
       kept = { groups: groups.filter(g => !g.isRead).map(g => ({ ...g, posts: g.posts.filter(p => !p.pending) })), isMutedShown, scroll: host.scrollTop, channel: r && r.group.channel_id, post: r && r.post.id, cards: new Map([...cards].map(([id, c]) => [id, { isAll: c.isAll, long: c.long }])) };
       isGone = true;
+      app.cardComposer = null;
       clearTimeout(timer);
       for (const c of cards.values()) if (c.writer) c.writer.close();
       host.removeEventListener('scroll', onScroll);

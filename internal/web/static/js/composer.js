@@ -320,7 +320,7 @@ export class Composer {
   // putBack returns an unsent message to the field, above what was typed since, or below it.
   putBack({ text, files, parent }, isBelow = false) {
     if (this.isGone) {
-      const open = [app.composer, app.panel.kind === 'thread' && app.panel.view.composer].find(c => c && c.channel === this.channel && c.root === this.root);
+      const open = [app.composer, app.panel.kind === 'thread' && app.panel.view.composer, app.cardComposer && app.cardComposer(this.channel)].find(c => c && c.channel === this.channel && c.root === this.root);
       if (open) { open.putBack({ text, files: files.map(f => Object.assign(f, { field: open })), parent }, isBelow); return; }
     }
     const before = this.isGone ? store.draft(this.channel, this.root) : this.editing ? this.kept : this.text, all = (isBelow ? [before, text] : [text, before]).filter(Boolean).join('\n');
@@ -342,11 +342,12 @@ export class Composer {
     this.reset();
     try {
       expectDialog();
+      this.isRunning = true;
       const r = await api.post('/channels/' + encodeURIComponent(this.channel) + '/command', body);
       if (r.post) this.onSent(null, r.post);
       if (r.text) app.answer(this, r.text);
       if (r.goto) app.openURL(r.goto);
-    } catch (e) { this.putBack(kept); app.ui.errToast(e); }
+    } catch (e) { this.putBack(kept); app.ui.errToast(e); } finally { this.isRunning = false; }
   }
   async saveEdit(text) {
     const p = this.editing;

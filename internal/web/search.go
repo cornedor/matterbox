@@ -170,12 +170,16 @@ type feedEntry struct {
 	Roots []postView `json:"roots,omitempty"`
 	// First is the first unread message, which Posts lacks when there are many.
 	First string `json:"first"`
+	// Failed says that the messages could not be loaded; the channel is unread
+	// all the same.
+	Failed bool `json:"failed,omitempty"`
 }
 
 type unreadChannel struct {
 	state                 channelState
 	context, posts, roots []*model.Post
 	first                 string
+	failed                bool
 }
 
 func (u unreadChannel) lastActivity() int64 {
@@ -193,7 +197,7 @@ func (s *Server) getFeed(r *http.Request) (any, error) {
 	for _, u := range entries {
 		out = append(out, feedEntry{
 			ChannelID: u.state.ID, Path: s.hub.path(u.state.ID), Mention: u.state.Mentions > 0, Muted: u.state.Muted, Unread: u.state.Unread,
-			Context: s.views(ctx, u.context), Posts: s.views(ctx, u.posts), Roots: s.views(ctx, u.roots), First: u.first,
+			Context: s.views(ctx, u.context), Posts: s.views(ctx, u.posts), Roots: s.views(ctx, u.roots), First: u.first, Failed: u.failed,
 		})
 	}
 	return out, nil
@@ -223,7 +227,7 @@ func (s *Server) unreadMessages(ctx context.Context, withMuted bool, only ...str
 			u, err := s.unreadIn(ctx, id)
 			if err != nil {
 				s.log.Warn("load unread messages", "channel", id, "error", err)
-				return nil
+				u.failed = true
 			}
 			found[i] = &u
 			return nil
@@ -301,16 +305,26 @@ func (s *Server) unreadIn(ctx context.Context, id string) (unreadChannel, error)
 }
 
 // lastFromOthers is the end of posts, with at most limit messages that aren't
-// mine. My own in between stay, for the others may answer them.
+// mine. My own in between stay, for the others may answer them. When all are
+// mine, because I marked them unread, it has the last of those.
 func lastFromOthers(posts []*model.Post, me string, limit int) []*model.Post {
-	from := len(posts)
-	for i := len(posts) - 1; i >= 0 && limit > 0; i-- {
-		if posts[i].UserId != me {
+	from, left := len(posts), limit
+	for i := len(posts) - 1; i >= 0 && left > 0; i-- {
+		if !isOwn(posts[i], me) {
 			from = i
-			limit--
+			left--
 		}
 	}
+	if from == len(posts) {
+		from = max(len(posts)-limit, 0)
+	}
 	return posts[from:]
+}
+
+// isOwn: a message of my own, which is never unread. One of a webhook I made
+// has my id too, but is.
+func isOwn(p *model.Post, me string) bool {
+	return p.UserId == me && p.GetProp("from_webhook") != "true"
 }
 
 // answered finds the messages that posts answer and that aren't among them:

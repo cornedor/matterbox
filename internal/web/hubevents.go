@@ -145,7 +145,7 @@ func (h *hub) onPosted(ctx context.Context, ev *model.WebSocketEvent) {
 			}
 		}
 		switch {
-		case p.UserId == h.me.Id && p.GetProp("from_webhook") != "true":
+		case isOwn(p, h.me.Id):
 			// The server marks a channel read for its own author.
 			h.viewed(p.ChannelId)
 		case !p.IsSystemMessage() && p.CreateAt > h.countedTo[p.ChannelId]:
