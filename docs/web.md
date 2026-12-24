@@ -62,6 +62,69 @@ density, font size, line height, interface and code fonts, motion, and any CSS v
 your own as JSON. Code colours and text effects follow the theme. The choices are kept in
 `web_prefs.json` in the config directory, so every browser shows the same.
 
+## Panels and layouts
+
+A conversation can have other things beside it: a second conversation, a thread, a ticket, a
+merge request, a video or a PDF. Nothing opens there by itself. Ways to do it:
+
+- a right-click and "Open in split", on a channel or person in the sidebar, a message (its
+  thread), a ticket or merge request, a file, and a message found by a search;
+- the split buttons in a panel's header, which ask what to open;
+- dragging a channel or person from the sidebar over a conversation, to the side it should be;
+- the pin in the side panel and in the file viewer, for what is open there;
+- `ctrl+enter` in the box of `ctrl+p`.
+
+What you open beside a conversation hangs under it: the sidebar shows it on a line below, and
+opening the conversation brings it back. With a second *conversation* beside it, it becomes a
+layout. Those are at the top of the sidebar, in every team, under the names of what is in them
+until you give one a name (double-click). A layout without a name that has one conversation left
+hangs under that one again. The `+` there makes a layout of the conversations you pick, and
+"Keep as layout…" on a conversation turns what hangs under it into one. Every change can be
+undone from its message, or with "Undo layout change" in the palette.
+
+Drag a panel by its header to another side of a panel, to a layout, or to a conversation in the
+sidebar. Drag the line between two panels to resize them.
+
+| Key | |
+|---|---|
+| `alt+\` `alt+-` | split to the right, split below |
+| `alt+h` `j` `k` `l` | to the panel on that side; with shift, move the divider |
+| `alt+z` | zoom the panel and back, as a double-click on its header |
+| `alt+m` | minimise it to the strip at the side |
+| `alt+o` | put the two sides under each other, or beside each other |
+| `alt+x` | close it |
+
+Only the panel you use marks its messages as read. On a phone the panels are tabs. The layouts
+are kept in `layouts.json` in the config directory, so every browser has them.
+
+## Files
+
+A video plays in the message; the button on it opens it large and goes on where it was. There it
+has a speed (remembered), picture in picture, and a link to the moment on screen: the message's
+own link with `#t=42` behind it, which opens the video there in matterbox and just the message in
+other clients. Keys: `space`, `←` `→` 5 seconds, `,` `.` one frame, `c` copies the link, `n` `p`
+the next and previous file.
+
+A PDF opens in the browser's own viewer, on a phone in a new tab.
+
+## Link previews
+
+A link in a message has a card, unless it has a ticket or merge request chip already. Per site it
+is off, compact or with its image; right-click a card, or see "Link previews" in the settings for
+all of them. Out of the box YouTube shows its image and the rest is compact. An image comes from
+the site itself, which can then see that you looked; the settings can make it wait for a click.
+
+## Formulas
+
+LaTeX between `$$` and `$$`, or in a ```` ```latex ```` block, is drawn as a formula. A click
+copies the LaTeX. A single `$` stays an amount of money.
+
+## Names of groups
+
+A group conversation is named after the others in it, without you. "Your own name for this group…"
+in its menu gives it another one that only you see, in the terminal as well; a terminal that is
+already open shows it after a restart.
+
 ## Keys
 
 The keys are those of the terminal, your `keybindings:` included; `?` lists what works

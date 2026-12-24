@@ -183,8 +183,9 @@ function setConnected(on) {
   bus.emit('connection', on);
 }
 async function resync() {
+  let s;
   try {
-    const s = await api.get('/session');
+    s = await api.get('/session');
     store.adopt(s);
     store.adoptDrafts(s.drafts || []);
   } catch (e) {
@@ -192,6 +193,7 @@ async function resync() {
     return;
   }
   for (const l of store.lists.values()) l.stale = true;
+  bus.emit('session', s);
   bus.emit('sidebar');
   bus.emit('resync');
 }

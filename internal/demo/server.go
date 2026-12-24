@@ -653,6 +653,11 @@ func (s *Server) addPost(p *model.Post) *model.Post {
 			p.Metadata.Files = append(p.Metadata.Files, f.info)
 		}
 	}
+	for link, card := range cards {
+		if strings.Contains(p.Message, link) {
+			p.Metadata.Embeds = append(p.Metadata.Embeds, &model.PostEmbed{Type: model.PostEmbedOpengraph, URL: link, Data: card})
+		}
+	}
 	s.posts[p.Id] = p
 	s.order[p.ChannelId] = append(s.order[p.ChannelId], p.Id)
 	ch := s.channels[p.ChannelId]

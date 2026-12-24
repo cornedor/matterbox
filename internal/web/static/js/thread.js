@@ -1,4 +1,4 @@
-// The thread in the side panel: a tree of replies and a composer of its own.
+// A thread, in the side panel or a panel of its own: a tree of replies and a composer of its own.
 import { h } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import api from './lib/api.js';
@@ -11,8 +11,10 @@ import { Composer } from './composer.js';
 import { bindActions } from './actions.js';
 import { bindMoves, pendingPost, typingLine } from './view_channel.js';
 import { channelTitle } from './channels.js';
+import { snippet } from './message.js';
+import { threadPanel } from './stage.js';
 
-export function thread({ channel, root, reply, focusPost, scope }) {
+export function thread({ channel, root, reply, focusPost, scope, hasFocus }) {
   const list = new PostList(channel, root), tr = new Transcript(list, { thread: true });
   store.lists.set('thread:' + root, list);
   list.holds = ch => ch === channel;
@@ -45,7 +47,7 @@ export function thread({ channel, root, reply, focusPost, scope }) {
 
   const paint = list.watched;
   list.watched = () => { paint(); refresh(); };
-  const active = () => app.panel.hasFocus();
+  const active = hasFocus;
   bindMoves(scope, tr, active);
   bindActions(scope, () => tr.current, { when: active, skip: ['open_thread'], element: () => tr.element() });
   scope.act('compose', () => composer.focus(), { group: 'Thread', when: active, bar: 'write' });
@@ -57,18 +59,23 @@ export function thread({ channel, root, reply, focusPost, scope }) {
     if (target && target !== root) tr.show(target).catch(app.ui.errToast);
     if (reply && !focusPost) composer.replyTo(reply);
   }).catch(e => { el.replaceChildren(h('div.empty', e.message)); });
-  app.threadList = list;
   return {
     title, actions: follow, el, tr, composer, list, refresh,
+    keep: () => { const p = list.find(root); return threadPanel(channel, root, p && snippet(p)); },
     focus: () => { if (matchMedia('(pointer: coarse)').matches) tr.el.focus(); else composer.focus(); },
     dispose() {
       for (const off of offs) off();
       typing.dispose();
       composer.dispose();
       tr.dispose();
-      store.lists.delete('thread:' + root);
-      if (app.threadList === list) app.threadList = null;
+      if (store.lists.get('thread:' + root) === list) store.lists.delete('thread:' + root);
     },
   };
 }
-export const threadView = () => (app.panel.kind === 'thread' ? app.panel.view : null);
+// threadViews are the threads on screen: the side panel's first, then those that are panels. threadInUse has the focus.
+export const threadViews = () => [...(app.panel.kind === 'thread' ? [app.panel.view] : []), ...(app.stage ? app.stage.panes : []).filter(p => p.panel.kind === 'thread').map(p => p.view)];
+export function threadInUse() {
+  if (app.panel.hasFocus()) return app.panel.kind === 'thread' ? app.panel.view : null;
+  const p = app.stage && app.stage.focused;
+  return p && p.panel.kind === 'thread' ? p.view : null;
+}

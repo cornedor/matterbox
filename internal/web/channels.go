@@ -12,6 +12,7 @@ import (
 
 	"matterbox/internal/mm"
 	"matterbox/internal/safeterm"
+	"matterbox/internal/ui"
 )
 
 const (
@@ -33,6 +34,7 @@ func (s *Server) channelRoutes() {
 	s.api("POST /channels/{id}/members", s.addMembers)
 	s.api("GET /channels/{id}/info", s.channelInfo)
 	s.api("POST /channels/{id}/index", s.indexChannel)
+	s.api("PUT /channels/{id}/own-name", s.putOwnName)
 	s.api("GET /teams/{id}/joinable", s.joinable)
 	s.api("GET /channel-by-name", s.channelByName)
 	s.api("POST /dm", s.openDM)
@@ -158,6 +160,32 @@ func (s *Server) patchChannel(r *http.Request) (any, error) {
 		}
 	}
 	s.hub.adopt(ctx, ch)
+	return nil, nil
+}
+
+// putOwnName names a group DM for this user alone, in the terminal too; an empty
+// name brings back the list of its members.
+func (s *Server) putOwnName(r *http.Request) (any, error) {
+	in, err := body[struct {
+		Name string `json:"name"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	ch, ok := s.hub.channel(r.PathValue("id"))
+	if !ok || ch.Type != model.ChannelTypeGroup {
+		return nil, badRequest("only a group conversation can be named")
+	}
+	s.hub.mu.Lock()
+	names, err := ui.SetGroupName(ch.Id, in.Name)
+	if err == nil {
+		s.hub.groupNames = names
+	}
+	s.hub.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	s.hub.out.send("sidebar", s.hub.sidebar())
 	return nil, nil
 }
 
@@ -393,6 +421,9 @@ func (h *hub) channelsMatching(team, in string) []string {
 func (h *hub) isNamed(ch *model.Channel, name string) bool {
 	if ch.Type == model.ChannelTypeDirect {
 		return strings.EqualFold(cmp.Or(h.people[h.partnerID(ch)].Username, h.me.Username), name)
+	}
+	if ch.Type == model.ChannelTypeGroup && strings.EqualFold(ui.GroupName(ch, h.me.Username, h.groupNames), name) {
+		return true
 	}
 	return strings.EqualFold(ch.DisplayName, name) || ch.Type != model.ChannelTypeGroup && strings.EqualFold(ch.Name, name)
 }

@@ -1,4 +1,4 @@
-// A channel: its header in the view bar, the transcript, who is typing, the composer.
+// A channel: its header in the bar of its panel, the transcript, who is typing, the composer.
 import { h, $ } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import { keys, kbd } from './lib/keys.js';
@@ -7,8 +7,8 @@ import { plural } from './lib/fmt.js';
 import api from './lib/api.js';
 import bus from './lib/bus.js';
 import { store } from './store.js';
-import { app, outsideSide } from './ctx.js';
-import { nav, channelMenu } from './nav.js';
+import { app } from './ctx.js';
+import { channelMenu } from './nav.js';
 import { Transcript } from './transcript.js';
 import { Composer } from './composer.js';
 import { bindActions } from './actions.js';
@@ -49,7 +49,9 @@ export function bindMoves(scope, tr, when) {
   scope.act('collapse_message', () => { if (tr.cursor) tr.fold(tr.cursor); }, { group: 'Message', when: () => when() && !!tr.current });
 }
 
-export function mountChannel({ id, post, reply, thread }, host, bar) {
+// mountChannel fills a panel of the stage: host and the bar over it. pane says whether it is the one in use: only that one
+// has the keys, and only that one marks its messages as read.
+export function mountChannel({ id, post, reply, thread }, host, bar, pane) {
   const c = store.channel(id);
   if (!c) { host.replaceChildren(h('div.empty', h('h2', 'You are not in this channel'), h('p', 'It may have been archived, or you left it.'))); return { title: 'Channel' }; }
   const list = store.list(id);
@@ -71,7 +73,7 @@ export function mountChannel({ id, post, reply, thread }, host, bar) {
     composer ? composer.el : h('div.cm-note', icon('layers'), 'A combined view of ' + (c.members || []).map(m => channelTitle(store.channel(m))).join(', ') + '. Open a thread to answer.')));
 
   // ---- read state
-  function isWatching() { return document.visibilityState === 'visible' && document.hasFocus() && !isGone; }
+  function isWatching() { return document.visibilityState === 'visible' && document.hasFocus() && pane.isFocused() && !isGone; }
   function hasUnread() { const x = store.channel(id); return !!x && ((x.unread || 0) + (x.mentions || 0) > 0 || (c.type === 'combined' && c.members.some(m => { const s = store.channel(m); return s && s.unread + s.mentions > 0; }))); }
   function seen() {
     if (readTimer || !isWatching() || !hasUnread() || tr.keepUnread) return;
@@ -111,18 +113,18 @@ export function mountChannel({ id, post, reply, thread }, host, bar) {
     h('span.spacer'),
     ...(x.muted ? [h('span.chip', { title: 'No badges for ordinary messages' }, icon('bell-off'), ' muted')] : []),
     ...(store.settings.summary ? [tool('sparkles', 'Summarize', () => app.commands.run('summarize', id))] : []),
-    tool('search', 'Search here (' + kbd(keys.first('search_here')) + ')', () => app.commands.run('search.here')),
+    tool('search', 'Search here (' + kbd(keys.first('search_here')) + ')', () => app.commands.run('search.here', id)),
     ...(x.type === 'combined' ? [] : [tool('info', (isDirect(x) ? 'Details' : 'Channel info') + ' (' + kbd(keys.first('channel_info')) + ')', () => (app.panel.kind === 'info' ? app.panel.close() : app.panel.open('info', { channel: id })))]));
   }
 
   const k = keys.scope('channel');
-  const active = () => outsideSide() && !app.panel.hasFocus();
+  const active = () => pane.hasFocus();
   bindMoves(k, tr, active);
   bindActions(k, () => tr.current, { when: active, element: () => tr.element() });
   k.act('compose', () => composer && composer.focus(), { group: 'Channel', bar: 'write', when: active });
-  k.act('channel_info', () => app.panel.open('info', { channel: id }), { group: 'Channel' });
-  k.act('mark_read', () => app.commands.run('channel.read'), { group: 'Channel' });
-  k.act('search_here', () => app.commands.run('search.here'), { group: 'Channel', input: true });
+  k.act('channel_info', () => app.panel.open('info', { channel: id }), { group: 'Channel', when: pane.isFocused });
+  k.act('mark_read', () => app.commands.run('channel.read'), { group: 'Channel', when: pane.isFocused });
+  k.act('search_here', () => app.commands.run('search.here'), { group: 'Channel', input: true, when: pane.isFocused });
   k.act('leave_input', () => { tr.cursor = ''; tr.present().catch(app.ui.errToast); if (composer) composer.focus(); }, { hidden: true, when: active });
 
   const offs = [
@@ -141,8 +143,6 @@ export function mountChannel({ id, post, reply, thread }, host, bar) {
     paintJump();
   }).catch(e => { if (!isGone && !list.posts.length) host.replaceChildren(h('div.empty', h('h2', 'This channel could not be loaded'), h('p', e.message))); else app.ui.errToast(e); });
   tr.render();
-  Object.assign(app, { channel: id, transcript: tr, composer });
-  nav.reveal(id);
   if (thread) openThread().catch(app.ui.errToast);
   // A combined channel's thread belongs to one of its conversations, and only the message says which.
   async function openThread() {
@@ -151,7 +151,8 @@ export function mountChannel({ id, post, reply, thread }, host, bar) {
   }
 
   return {
-    title: channelTitle(c),
+    title: channelTitle(c), transcript: tr, composer,
+    onUse: onFocus, onAway: onBlur,
     focus: () => { if (composer && !matchMedia('(pointer: coarse)').matches) composer.focus(); else tr.el.focus(); },
     markUnread(p) { tr.newFrom = p.create_at - 1; tr.keepUnread = true; tr.paint(); },
     dispose() {
@@ -164,7 +165,6 @@ export function mountChannel({ id, post, reply, thread }, host, bar) {
       typing.dispose();
       if (composer) composer.dispose();
       tr.dispose();
-      Object.assign(app, { transcript: null, composer: null });
     },
   };
 }

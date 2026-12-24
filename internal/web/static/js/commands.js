@@ -1,4 +1,6 @@
 // Every command: what the palette lists, the menus run by id, and the slash commands the browser answers itself.
+import { conversationsOf, layouts } from './layouts.js';
+import { closeLayout, keepAsLayout, newLayout, renameLayout, undoLayouts } from './stage.js';
 import { h } from './lib/dom.js';
 import { keys } from './lib/keys.js';
 import theme from './lib/theme.js';
@@ -31,7 +33,9 @@ export const commands = {
 const here = () => store.channel(app.channel);
 const isReal = () => { const c = here(); return !!c && c.type !== 'combined' && c.type !== 'localdm'; };
 const isTeam = () => { const c = here(); return !!c && (c.type === 'O' || c.type === 'P'); };
-const onChannel = () => !!here() && app.route.name === 'channel';
+const onChannel = () => !!here() && !!app.stage && !!app.stage.main;
+const onLayout = () => !!app.stage && !app.stage.stage.conversation;
+const hasThings = id => layouts.things(id || app.channel).length > 0;
 const canWrite = () => onChannel() && !!app.composer; // a combined channel has no field
 const reg = commands.register;
 const teamID = arg => arg || (store.tabs.find(t => t.id === nav.tab && t.kind === 'team') || store.tabs.find(t => t.kind === 'team') || {}).id;
@@ -67,6 +71,24 @@ export function registerCommands() {
   reg({ id: 'channel.leave', title: 'Leave this channel', group: 'Channel', when: () => isTeam() && !here().default, run: leave });
   reg({ id: 'channel.archive', title: 'Archive this channel…', group: 'Channel', when: () => isTeam() && !here().default, run: archive });
 
+  reg({ id: 'channel.name', title: 'Your own name for this group…', group: 'Channel', when: () => onChannel() && here().type === 'G', run: nameGroup });
+
+  // ---- panels and layouts
+  const panelCommand = (id, title, spec, when, args) => reg({ id: 'panel.' + id, title, group: 'Panels', spec, when: () => !!app.stage && when(), run: () => app.stage.act(...args) });
+  const isWide = () => app.stage.isWide(), always = () => true;
+  panelCommand('right', 'Split to the right…', 'alt+\\', always, ['split', false]);
+  panelCommand('below', 'Split below…', 'alt+-', always, ['split', true]);
+  panelCommand('zoom', 'Zoom this panel, or put it back', 'alt+z', isWide, ['zoom']);
+  panelCommand('turn', 'Turn the split', 'alt+o', isWide, ['turn']);
+  panelCommand('minimize', 'Minimise this panel', 'alt+m', isWide, ['minimize']);
+  panelCommand('close', 'Close this panel', 'alt+x', () => !app.stage.isAlone(), ['close']);
+  panelCommand('rest', 'Close the other panels', '', () => !app.stage.isAlone(), ['rest']);
+  reg({ id: 'layout.new', title: 'New layout…', group: 'Panels', run: newLayout });
+  reg({ id: 'layout.keep', title: 'Keep these panels as a layout…', group: 'Panels', when: () => onChannel() && !onLayout() && hasThings(), run: id => keepAsLayout(id || app.channel) });
+  reg({ id: 'layout.rename', title: 'Rename this layout…', group: 'Panels', when: onLayout, run: () => renameLayout(app.stage.stage) });
+  reg({ id: 'layout.close', title: 'Close this layout', group: 'Panels', when: onLayout, run: () => closeLayout(app.stage.stage) });
+  reg({ id: 'layout.undo', title: () => 'Undo layout change: ' + layouts.lastChange.toLowerCase(), group: 'Panels', when: () => !!layouts.lastChange, run: undoLayouts });
+
   // ---- writing
   reg({ id: 'compose', title: 'Write a message', group: 'Writing', key: 'compose', when: canWrite, run: () => app.composer.focus() });
   reg({ id: 'template.insert', title: 'Insert a template…', group: 'Writing', when: canWrite, run: insertTemplate });
@@ -96,8 +118,8 @@ function linkTo(c) {
   if (team) return store.serverURL + '/' + team.slug + '/channels/' + c.name;
   return store.serverURL + '/' + tabs[0].slug + '/messages/' + (isDirect(c) ? '@' + (store.person(c.partner) || { username: c.label }).username : c.name);
 }
-export async function searchHere() {
-  const { prefix } = await api.get('/search-prefix?channel=' + encodeURIComponent(app.channel));
+export async function searchHere(id = app.channel) {
+  const { prefix } = await api.get('/search-prefix?channel=' + encodeURIComponent(id));
   app.palette('search', prefix);
 }
 async function newDM() {
@@ -155,7 +177,20 @@ async function archive(id = app.channel) {
   await api.del('/channels/' + id);
   gone(id);
 }
-function gone(id) { if (app.channel === id) app.go('/feed'); }
+function gone(id) {
+  if (app.route.name === 'channel' && app.route.params.id === id) app.go('/feed');
+  const s = app.route.name === 'layout' && layouts.get(app.route.params.id);
+  layouts.forget(id);
+  if (!s || layouts.get(s.id)) return;
+  // The layout folded; the page stays with a conversation that is left.
+  const next = conversationsOf(s).find(p => p.id !== id);
+  app.go(next ? channelURL(next.id) : '/feed', { replace: true, alone: true });
+}
+// nameGroup gives a group conversation a name only I see, here and in the terminal.
+async function nameGroup(id = app.channel) {
+  const c = store.channel(id), name = await app.ui.prompt({ title: 'Your own name for this group', value: c.own_name || '', placeholder: 'Empty: the names of who is in it', ok: 'Save' });
+  if (name !== null) await api.put('/channels/' + id + '/own-name', { name: name.trim() });
+}
 
 // ---- templates
 export const templates = async () => Object.entries(await api.get('/templates')).map(([name, body]) => ({ name, body })).sort((a, b) => a.name.localeCompare(b.name));

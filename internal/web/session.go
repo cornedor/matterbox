@@ -12,6 +12,7 @@ import (
 
 	"matterbox/internal/config"
 	"matterbox/internal/effects"
+	"matterbox/internal/layouts"
 	"matterbox/internal/ui"
 )
 
@@ -22,6 +23,7 @@ func (s *Server) sessionRoutes() {
 	s.api("GET /session", s.getSession)
 	s.api("PUT /prefs", putPrefs)
 	s.api("PUT /team-order", s.putTeamOrder)
+	s.api("PUT /layouts", s.putLayouts)
 }
 
 type settingsView struct {
@@ -70,6 +72,8 @@ type sessionView struct {
 	Prefs     map[string]string `json:"prefs"`
 	Opens     map[string]int    `json:"opens"`
 	Drafts    []draftView       `json:"drafts"`
+
+	Layouts map[string]*layouts.Stage `json:"layouts"`
 }
 
 func deref[T any](p *T, fallback T) T {
@@ -84,9 +88,14 @@ func (s *Server) getSession(r *http.Request) (any, error) {
 	if err != nil {
 		s.log.Warn("load web preferences", "error", err)
 	}
+	stages, err := layouts.Load()
+	if err != nil {
+		s.log.Warn("load layouts", "error", err)
+	}
+	s.hub.readGroupNames()
 	v := sessionView{
 		sidebarView: s.hub.sidebar(), Me: s.hub.self().Id, ServerURL: s.cfg.ServerURL, Demo: s.opt.Demo, Version: s.opt.Version,
-		Settings: s.settings(), Kaomoji: ui.Kaomojis(s.cfg.KaomojiOptions), Prefs: prefs, Opens: ui.ChannelOpens(), Drafts: s.drafts(r.Context()),
+		Settings: s.settings(), Kaomoji: ui.Kaomojis(s.cfg.KaomojiOptions), Prefs: prefs, Opens: ui.ChannelOpens(), Drafts: s.drafts(r.Context()), Layouts: stages,
 	}
 	for _, k := range s.opt.Keys {
 		v.Keys = append(v.Keys, keyView{ID: k.ID, Desc: k.Desc, Keys: orEmpty(k.Keys), Changed: k.Overridden})
@@ -166,6 +175,27 @@ func putPrefs(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return nil, os.Rename(tmp, p)
+}
+
+// layoutsChange is what a browser changed: the stages by id, null for one that
+// is gone. From names the browser, which need not hear of its own change.
+type layoutsChange struct {
+	From   string                    `json:"from"`
+	Stages map[string]*layouts.Stage `json:"stages"`
+}
+
+func (s *Server) putLayouts(r *http.Request) (any, error) {
+	in, err := body[layoutsChange](r)
+	if err != nil {
+		return nil, err
+	}
+	if err := layouts.Merge(in.Stages); errors.Is(err, layouts.ErrRefused) {
+		return nil, badRequest(err.Error())
+	} else if err != nil {
+		return nil, err
+	}
+	s.hub.out.send("layouts", in)
+	return nil, nil
 }
 
 // putTeamOrder saves the order of the real teams, shared with the TUI.

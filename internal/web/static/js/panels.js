@@ -25,8 +25,8 @@ const body = () => h('div.pn-body', { tabindex: -1 }, loading());
 const MEMBERS_SHOWN = 60;
 function info({ channel }) {
   const el = body(), c = store.channel(channel);
-  const tile = f => (f.kind === 'image' ? h('button.media', { type: 'button', title: f.name, onclick: () => openFile(f, media) }, h('img', { src: '/api/files/' + f.id + (f.preview ? '/preview' : ''), alt: f.name, loading: 'lazy' }))
-    : h('button.media.doc', { type: 'button', title: f.name + ' · ' + bytes(f.size), onclick: () => openFile(f, media) }, icon(FILE_ICONS[f.kind] || 'file'), h('span', f.name)));
+  const tile = f => (f.kind === 'image' ? h('button.media', { type: 'button', title: f.name, onclick: () => openFile(f, media, { channel }) }, h('img', { src: '/api/files/' + f.id + (f.preview ? '/preview' : ''), alt: f.name, loading: 'lazy' }))
+    : h('button.media.doc', { type: 'button', title: f.name + ' · ' + bytes(f.size), onclick: () => openFile(f, media, { channel }) }, icon(FILE_ICONS[f.kind] || 'file'), h('span', f.name)));
   let media = [];
   const load = () => fill(el, () => api.get('/channels/' + encodeURIComponent(channel) + '/info'), d => {
     media = d.files || [];

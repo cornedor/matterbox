@@ -1,59 +1,169 @@
-// The file viewer: images, video, text and tables, and 3D models that turn with the mouse, over the page.
+// The file viewer: images, video, PDF, text and tables, and 3D models that turn with the mouse. It opens over the page, or
+// as a panel of the stage.
 import { h, clear } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import { keys } from './lib/keys.js';
 import { bytes } from './lib/fmt.js';
+import { ctxMenu } from './lib/ctxmenu.js';
 import api from './lib/api.js';
-import { content } from './content.js';
+import { prefs } from './store.js';
+import { app } from './ctx.js';
+import { content, copyText } from './content.js';
+import { permalink } from './channels.js';
+import { filePanel, split } from './stage.js';
 
 export const FILE_ICONS = { image: 'image', video: 'film', audio: 'music', pdf: 'file-text', text: 'file-text', model: 'box', file: 'file' };
-const VIEWED = new Set(['image', 'video', 'audio', 'text', 'model']);
+const VIEWED = new Set(['image', 'video', 'audio', 'pdf', 'text', 'model']);
 const MAX_TEXT = 1000000, MAX_ROWS = 2000, ZOOMS = [1, 1.5, 2, 3, 4, 6];
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3], JUMP = 5, FRAME = 1 / 30;
 const url = f => '/api/files/' + f.id;
+// A phone shows a PDF better in a tab of its own; some browsers have no viewer at all.
+const hasPDF = () => navigator.pdfViewerEnabled !== false && !matchMedia('(pointer: coarse)').matches;
+export const canView = f => VIEWED.has(f.kind) && (f.kind !== 'pdf' || hasPDF());
 
-export function openFile(f, all = [f]) {
-  if (!VIEWED.has(f.kind)) { window.open(url(f), '_blank', 'noopener'); return; }
-  const list = all.filter(x => VIEWED.has(x.kind));
-  let at = Math.max(0, list.findIndex(x => x.id === f.id)), stop = null;
+export const clock = s => { const t = Math.floor(s), hh = Math.floor(t / 3600), mm = Math.floor(t / 60) % 60, ss = String(t % 60).padStart(2, '0'); return hh ? hh + ':' + String(mm).padStart(2, '0') + ':' + ss : mm + ':' + ss; };
+// momentURL is the message's own link with a time behind it, which other clients leave alone.
+const momentURL = (f, channel, all, time) => permalink({ id: f.post_id, channel_id: channel }) + '#t=' + Math.floor(time) + (all.filter(x => x.kind === 'video').length > 1 ? '&file=' + f.id : '');
+// openMoment opens the video a link's #t= is for.
+export function openMoment(post, hash) {
+  const q = new URLSearchParams(hash.replace(/^#/, '')), files = post.files || [], f = files.find(x => x.id === q.get('file')) || files.find(x => x.kind === 'video');
+  if (q.has('t') && f) openFile(f, files, { channel: post.channel_id, time: Number(q.get('t')) || 0 });
+}
+
+// openFile shows a file over the page. opts: channel (where it was sent), time and isPaused (for a video that played
+// already), from (its element in the message, which goes on from where the viewer stopped).
+export function openFile(f, all = [f], { channel = '', time = 0, isPaused = false, from = null } = {}) {
+  if (!canView(f)) { window.open(url(f), '_blank', 'noopener'); return; }
+  if (app.stage && app.stage.has('file:' + f.id)) { app.stage.reveal('file:' + f.id); app.stage.pane('file:' + f.id).view.seek(time); return; }
+  const list = all.filter(canView);
+  let at = Math.max(0, list.findIndex(x => x.id === f.id)), now = null;
   const stage = h('div.lb-stage'), bar = h('header.lb-bar');
   const returnTo = document.activeElement;
   const root = h('div.lightbox', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'File', tabindex: -1, onmousedown: e => { if (e.target === stage) close(); } }, bar, stage);
   document.body.append(root);
-  const k = keys.scope('lightbox', { modal: true, layer: 3 });
-  const go = d => { if (list.length > 1) { at = (at + d + list.length) % list.length; draw(); } };
-  k.bind(['Escape', 'q', 'Space'], () => close(), 'close').bind(['ArrowRight', 'l', 'n'], () => go(1), 'next file').bind(['ArrowLeft', 'h', 'p'], () => go(-1), 'previous file');
-  k.bind(['s'], () => bar.querySelector('a[download]').click(), 'download');
+  const k = keys.scope('lightbox', { modal: true, layer: 3 }), group = 'File';
+  const go = d => { if (list.length > 1) { at = (at + d + list.length) % list.length; time = 0; isPaused = false; draw(); } };
+  k.bind(['Escape', 'q'], () => close(), 'close', { group });
+  bindVideo(k, () => now && now.video, { group });
+  k.bind('Space', () => close(), 'close', { group, hidden: true });
+  k.bind(['n', 'l', 'ArrowRight'], () => go(1), 'next file', { group }).bind(['p', 'h', 'ArrowLeft'], () => go(-1), 'previous file', { group });
+  k.bind('s', () => bar.querySelector('a[download]').click(), 'download', { group });
+  if (channel) k.bind('P', () => pin(), 'keep as a panel', { group });
   function close() {
     k.dispose();
-    if (stop) stop();
+    const v = now && now.video;
+    if (v && from && from.isConnected && list[at].id === f.id) { from.currentTime = v.el.currentTime; from.playbackRate = v.el.playbackRate; if (!v.el.paused && !v.isFloating()) from.play().catch(() => {}); }
+    now.dispose();
     root.remove();
     if (returnTo && returnTo.isConnected) returnTo.focus();
   }
+  function pin() {
+    const x = list[at], v = now.video, extra = v ? { time: v.el.currentTime, isPaused: v.el.paused } : {};
+    from = null;
+    close();
+    split(filePanel(x, channel), { extra }).catch(app.ui.errToast);
+  }
   function draw() {
     const x = list[at];
-    if (stop) stop();
-    stop = null;
-    bar.replaceChildren(h('div.lb-row', icon(FILE_ICONS[x.kind]), h('b', x.name), h('span.dim', bytes(x.size) + (x.width ? ' · ' + x.width + '×' + x.height : '')), h('span.spacer'),
-      list.length > 1 && h('span.dim', at + 1 + ' / ' + list.length),
-      list.length > 1 && h('button.btn.ghost.sq', { title: 'Previous', onclick: () => go(-1) }, icon('chevron-left')),
-      list.length > 1 && h('button.btn.ghost.sq', { title: 'Next', onclick: () => go(1) }, icon('chevron-right')),
-      h('a.btn.ghost.sq', { href: url(x), target: '_blank', rel: 'noopener', title: 'Open the original' }, icon('external-link')),
-      h('a.btn.ghost.sq', { href: url(x) + '?download=1', download: x.name, title: 'Download' }, icon('download')),
-      h('button.btn.ghost.sq', { title: 'Close', onclick: close }, icon('x'))));
+    if (now) now.dispose();
     clear(stage);
-    stop = show(x, stage) || null;
+    now = show(x, stage, { channel, all, time, isPaused });
+    bar.replaceChildren(h('div.lb-row', icon(FILE_ICONS[x.kind]), h('b', x.name), h('span.dim', about(x)), h('span.spacer'),
+      list.length > 1 && h('span.dim', at + 1 + ' / ' + list.length),
+      list.length > 1 && h('button.btn.ghost.sq', { type: 'button', title: 'Previous', onclick: () => go(-1) }, icon('chevron-left')),
+      list.length > 1 && h('button.btn.ghost.sq', { type: 'button', title: 'Next', onclick: () => go(1) }, icon('chevron-right')),
+      now.tools, fileLinks(x),
+      channel && h('button.btn.ghost.sq', { type: 'button', title: 'Keep as a panel beside the conversation', onclick: pin }, icon('pin')),
+      h('button.btn.ghost.sq', { type: 'button', title: 'Close', onclick: close }, icon('x'))));
   }
   draw();
   root.focus();
 }
+const about = f => bytes(f.size) + (f.width ? ' · ' + f.width + '×' + f.height : '');
+const fileLinks = f => [
+  h('a.btn.ghost.sq', { href: url(f), target: '_blank', rel: 'noopener', title: 'Open the original' }, icon('external-link')),
+  h('a.btn.ghost.sq', { href: url(f) + '?download=1', download: f.name, title: 'Download' }, icon('download')),
+];
 
-function show(f, stage) {
-  if (f.kind === 'image') return image(f, stage);
-  if (f.kind === 'video') { stage.append(h('video', { src: url(f), controls: true, autoplay: true })); return null; }
-  if (f.kind === 'audio') { stage.append(h('audio', { src: url(f), controls: true, autoplay: true })); return null; }
-  if (f.kind === 'model') return model(f, stage);
-  text(f, stage).catch(e => stage.replaceChildren(h('div.empty', e.message)));
-  return null;
+// filePane is a file as a panel of the stage.
+export function filePane({ file, scope, hasFocus, time, isPaused = !time }) {
+  const stage = h('div.lb-stage'), el = h('div.file-pane', { tabindex: -1 }, stage), now = show(file, stage, { channel: file.channel, all: [file], time, isPaused });
+  bindVideo(scope, () => now.video, { group: 'File', when: hasFocus });
+  return {
+    title: [file.name, h('span.dim', ' ' + about(file))], actions: [...now.tools, ...fileLinks(file)], el, focus: () => el.focus(), dispose: now.dispose,
+    seek(t) { if (now.video && t) { now.video.el.currentTime = t; now.video.el.play().catch(() => {}); } },
+  };
+}
+
+// fileMenu is the right-click menu of a file in a message.
+export function fileMenu(e, f, all, channel) {
+  e.preventDefault();
+  e.stopPropagation();
+  ctxMenu([
+    { label: 'Open', run: () => openFile(f, all, { channel }) },
+    ...(canView(f) && channel ? [{ label: 'Open in split', run: () => split(filePanel(f, channel)).catch(app.ui.errToast) }] : []),
+    { label: 'Open the original', run: () => window.open(url(f), '_blank', 'noopener') },
+    { label: 'Download', run: () => h('a', { href: url(f) + '?download=1', download: f.name }).click() },
+  ], e.clientX, e.clientY);
+}
+
+// show fills a box with a file and answers {dispose, tools: buttons for its bar, video}.
+function show(f, stage, opts) {
+  const plain = stop => ({ tools: [], video: null, dispose: stop || (() => {}) });
+  if (f.kind === 'video') return video(f, stage, opts);
+  if (f.kind === 'image') return plain(image(f, stage));
+  if (f.kind === 'model') return plain(model(f, stage));
+  if (f.kind === 'audio') stage.append(h('audio', { src: url(f), controls: true, autoplay: !opts.isPaused }));
+  else if (f.kind === 'pdf') stage.append(h('iframe.lb-pdf', { src: url(f) + '#navpanes=0', title: f.name }));
+  else text(f, stage).catch(e => stage.replaceChildren(h('div.empty', e.message)));
+  return plain();
+}
+
+// ---- video
+export const speed = () => Number(prefs.get('video.speed')) || 1;
+function video(f, stage, { channel, all, time = 0, isPaused }) {
+  const el = h('video', { src: url(f), controls: true, preload: 'metadata', playsInline: true });
+  el.defaultPlaybackRate = el.playbackRate = speed();
+  el.addEventListener('loadedmetadata', () => { el.style.aspectRatio = el.videoWidth + '/' + el.videoHeight; if (time) el.currentTime = time; }, { once: true });
+  stage.append(el);
+  if (!isPaused) el.play().catch(() => {}); // the browser may want a click first
+  const rate = h('button.btn.ghost.vid-speed', { type: 'button', title: 'Playback speed', onclick: e => {
+    const r = e.currentTarget.getBoundingClientRect();
+    ctxMenu(SPEEDS.map(x => ({ label: x + '×', current: x === el.playbackRate, run: () => { el.defaultPlaybackRate = el.playbackRate = x; prefs.set('video.speed', x === 1 ? '' : x); } })), r.left, r.bottom + 4);
+  } });
+  const copy = h('button.btn.ghost.vid-link', { type: 'button', title: 'Copy a link to this moment (c)', onclick: () => copyMoment() }, icon('link'), h('span'));
+  const pip = document.pictureInPictureEnabled && h('button.btn.ghost.sq', { type: 'button', title: 'Picture in picture', onclick: () => (isFloating() ? document.exitPictureInPicture() : el.requestPictureInPicture()).catch(app.ui.errToast) }, icon('picture-in-picture-2'));
+  const paint = () => { rate.textContent = el.playbackRate + '×'; copy.lastChild.textContent = clock(el.currentTime); };
+  for (const ev of ['timeupdate', 'seeked', 'ratechange']) el.addEventListener(ev, paint);
+  paint();
+  const isFloating = () => document.pictureInPictureElement === el;
+  const copyMoment = () => copyText(momentURL(f, channel, all, el.currentTime), 'Link to ' + clock(el.currentTime) + ' copied');
+  const canCopy = !!(f.post_id && channel);
+  return {
+    tools: [rate, pip, canCopy && copy].filter(Boolean),
+    video: { el, isFloating, copyMoment: canCopy ? copyMoment : null },
+    dispose() {
+      // A video in its own window plays on when its place in the page goes.
+      if (isFloating() && document.body.moveBefore) {
+        const keep = h('div', { hidden: true });
+        document.body.append(keep);
+        keep.moveBefore(el, null);
+        el.addEventListener('leavepictureinpicture', () => { el.pause(); keep.remove(); }, { once: true });
+        return;
+      }
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    },
+  };
+}
+// bindVideo gives a scope the keys of the video that current() answers.
+function bindVideo(k, current, { group, when = () => true }) {
+  const on = { group, when: () => when() && !!current() }, seek = d => { const { el } = current(); el.currentTime = Math.max(0, Math.min(el.duration || Infinity, el.currentTime + d)); };
+  k.bind('Space', () => { const { el } = current(); if (el.paused) el.play().catch(() => {}); else el.pause(); }, 'play or pause', { ...on, bar: 'play' });
+  k.bind('ArrowRight', () => seek(JUMP), JUMP + ' seconds on', on).bind('ArrowLeft', () => seek(-JUMP), JUMP + ' seconds back', on);
+  k.bind('.', () => { current().el.pause(); seek(FRAME); }, 'one frame on', on).bind(',', () => { current().el.pause(); seek(-FRAME); }, 'one frame back', on);
+  k.bind('c', () => current().copyMoment(), 'copy a link to this moment', { ...on, bar: 'copy link', when: () => on.when() && !!current().copyMoment });
 }
 
 // image: a click or the wheel zooms where the pointer is, dragging moves it.

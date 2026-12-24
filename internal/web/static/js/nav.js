@@ -1,4 +1,5 @@
-// The top bar's tabs (feed, teams, direct messages) and the sidebar with the channels of the one picked.
+// The top bar's tabs (feed, teams, direct messages) and the sidebar: the layouts, then the channels of the tab picked, each
+// with what hangs under it on a second line.
 import { h, $, frame } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import { keys, kbd } from './lib/keys.js';
@@ -8,10 +9,15 @@ import api from './lib/api.js';
 import bus from './lib/bus.js';
 import { store, prefs } from './store.js';
 import { app, inSide } from './ctx.js';
-import { channelIcon, channelLabel, statusDot, customStatus, openChannel, isDirect, personAvatar } from './channels.js';
+import { channelIcon, channelLabel, channelTitle, channelURL, statusDot, customStatus, openChannel, isDirect, personAvatar } from './channels.js';
+import { layouts, keyOf, conversation, conversationsOf } from './layouts.js';
+import { closeLayout, keepAsLayout, layoutURL, newLayout, panelIcon, panelTitle, renameLayout, restOf, split, stageName } from './stage.js';
+import { startDrag, isDragging } from './drag.js';
 
-const PHONE = matchMedia('(max-width: 700px)');
-let tab = localStorage.getItem('mb:tab') || '', cursor = '', filter = '', filterInput = null, list = null;
+const PHONE = matchMedia('(max-width: 700px)'), THINGS = 2;
+// The cursor is on a channel's id, or on a layout: this and its id.
+const LAYOUT = 'layout ';
+let tab = localStorage.getItem('mb:tab') || '', cursor = '', held = null, filter = '', filterInput = null, list = null;
 
 export const nav = {
   init,
@@ -26,26 +32,26 @@ function init() {
   filterInput = h('input.input.side-filter', {
     type: 'search', placeholder: 'Filter channels', 'aria-label': 'Filter channels', spellcheck: false, autocomplete: 'off', oninput: () => { filter = filterInput.value.trim(); cursor = ''; paintSide(); },
     onkeydown: e => {
-      if (e.key === 'Enter') { const id = cursor || visible()[0]; if (id) { clearFilter(); openChannel(id).catch(app.ui.errToast); } }
+      if (e.key === 'Enter') { const id = cursor || stops()[0]; if (id) { clearFilter(); openAt(id).catch(app.ui.errToast); } }
       else if (e.key === 'Escape') { clearFilter(); focus(); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') moveCursor(e.key === 'ArrowDown' ? 1 : -1);
       else return;
       e.preventDefault();
     },
   });
-  list = h('nav.side-list', { 'aria-label': 'Channels', tabindex: -1, onclick: onRow, oncontextmenu: onRowMenu });
+  list = h('nav.side-list', { 'aria-label': 'Channels', tabindex: -1, onclick: onRow, oncontextmenu: onRowMenu, ondblclick: onRowTwice, onpointerdown: onPress, onpointerenter: hold, onpointerleave: letGo });
   side.replaceChildren(h('div.side-head'), h('div.side-search', filterInput), list, h('div.side-foot'));
   if (prefs.get('side') === 'hide' || (PHONE.matches && app.route && app.route.name === 'channel')) document.body.classList.add('no-side');
   const w = Number(prefs.get('side.w'));
   if (w) side.style.setProperty('--side-w', w + 'px');
   const repaint = frame(() => { paintTabs(); paintSide(); });
-  for (const ev of ['sidebar', 'channel', 'statuses', 'person', 'drafts', 'route']) bus.on(ev, repaint);
+  for (const ev of ['sidebar', 'channel', 'statuses', 'person', 'drafts', 'route', 'stages']) bus.on(ev, repaint);
   bus.on('prefs', p => { if (p.key === 'side.unread') repaint(); });
   if (!store.tabs.some(t => t.id === tab)) tab = (store.teamTabs()[0] || store.tabs[0] || { id: '' }).id;
   const k = keys.scope('side');
   const opt = { when: inSide, group: 'Channels' };
   k.act('down', () => moveCursor(1), opt).act('up', () => moveCursor(-1), opt);
-  k.act('open_channel', () => { if (cursor) openChannel(cursor).then(() => app.focusMain()).catch(app.ui.errToast); }, opt);
+  k.act('open_channel', () => { if (cursor) openAt(cursor).then(() => app.focusMain()).catch(app.ui.errToast); }, opt);
   k.act('clear_filter', () => { if (filter) clearFilter(); else app.focusMain(); }, { ...opt, hidden: true });
   k.act('right', () => app.focusMain(), { ...opt, hidden: true });
   paintTabs();
@@ -62,10 +68,11 @@ function setTab(id, { open = true } = {}) {
   paintTabs();
   paintSide();
   if (PHONE.matches) { document.body.classList.remove('no-side'); return; }
-  if (!open) return;
+  // With a layout on screen a tab only changes the list, to drag something from.
+  if (!open || app.route.name === 'layout') return;
   const last = localStorage.getItem('mb:last:' + id), t = current();
   const target = t.channels.includes(last) ? last : t.channels.find(c => store.channel(c) && store.channel(c).type !== 'localdm');
-  if (target) openChannel(target).catch(app.ui.errToast);
+  if (target) openChannel(target, { alone: true }).catch(app.ui.errToast);
 }
 // reveal makes the tab of a channel the one shown, unless the shown one has it as well.
 function reveal(id) {
@@ -81,16 +88,35 @@ function reveal(id) {
 function visible() {
   const t = current();
   if (!t) return [];
-  const known = t.channels.filter(id => store.channel(id));
+  const known = inHeldOrder(t).filter(id => store.channel(id));
   if (filter) return known.map(id => [id, fuzzy(filter, store.channel(id).label)]).filter(([, m]) => m).sort((a, b) => b[1].score - a[1].score).map(([id]) => id);
   if (prefs.get('side.unread') !== 'on') return known;
   return known.filter(id => { const c = store.channel(id); return (c.unread && !c.muted) || c.mentions || id === app.channel; });
 }
 
+// The order stands still while the pointer is over the list or something is dragged: a new message would move the row
+// that is about to be clicked. What is new meanwhile comes last.
+function hold(e) { if (e.pointerType !== 'touch') held = { tab, ids: [...((current() || {}).channels || [])] }; }
+function letGo() {
+  if (isDragging()) { window.addEventListener('pointerup', letGo, { once: true }); return; }
+  held = null;
+  paintSide();
+}
+function inHeldOrder(t) {
+  if (!held || held.tab !== t.id) return t.channels;
+  return [...held.ids.filter(id => t.channels.includes(id)), ...t.channels.filter(id => !held.ids.includes(id))];
+}
+const shownLayouts = () => layouts.all().filter(s => !filter || fuzzy(filter, stageName(s)));
+// stops are what the cursor walks over.
+const stops = () => [...shownLayouts().map(s => LAYOUT + s.id), ...visible()];
+async function openAt(at) {
+  if (at.startsWith(LAYOUT)) app.go(layoutURL(at.slice(LAYOUT.length))); else await openChannel(at, { alone: true });
+}
+
 function step(d) {
   const ids = visible(), i = ids.indexOf(app.channel);
   if (!ids.length) return;
-  openChannel(ids[i < 0 ? 0 : (i + d + ids.length) % ids.length]).catch(app.ui.errToast);
+  openChannel(ids[i < 0 ? 0 : (i + d + ids.length) % ids.length], { alone: true }).catch(app.ui.errToast);
 }
 function stepTab(d) {
   const i = store.tabs.findIndex(t => t.id === tab), n = store.tabs.length;
@@ -115,7 +141,7 @@ function focusFilter() { document.body.classList.remove('no-side'); filterInput.
 function toggleUnread() { prefs.set('side.unread', prefs.get('side.unread') === 'on' ? '' : 'on'); }
 
 function moveCursor(d) {
-  const ids = visible();
+  const ids = stops();
   if (!ids.length) return;
   const i = ids.indexOf(cursor);
   cursor = ids[Math.max(0, Math.min(ids.length - 1, i < 0 ? 0 : i + d))];
@@ -130,7 +156,7 @@ function badge({ unread, mentions }) {
 }
 
 function paintTabs() {
-  const route = app.route ? app.route.name : '', onChannel = route === 'channel';
+  const route = app.route ? app.route.name : '', onChannel = route === 'channel' || route === 'layout';
   const feed = store.unreadTotals(Object.keys(store.channels));
   const teams = store.teamTabs();
   const link = (o, ...kids) => h('a' + (o.first ? '.first' : '') + (o.sys ? '.sys' : '') + (o.on ? '.on' : ''), { href: o.href, title: o.title, onclick: e => { e.preventDefault(); o.run(); }, oncontextmenu: o.menu }, kids);
@@ -153,10 +179,10 @@ function tabMenu(e, t) {
 }
 
 function row(id) {
-  const c = store.channel(id), on = id === app.channel && app.route.name === 'channel', person = c.partner && store.person(c.partner);
+  const c = store.channel(id), on = app.route.name === 'channel' && id === app.route.params.id, person = c.partner && store.person(c.partner);
   const loud = (c.unread && !c.muted) || c.mentions;
   return h('a.side-row' + (on ? '.on' : '') + (id === cursor ? '.cur' : '') + (loud ? '.unread' : '') + (c.muted ? '.muted' : ''),
-    { href: '/c/' + encodeURIComponent(id), dataset: { id }, title: c.purpose || c.header_text || (person && person.name) || c.label, tabindex: -1 },
+    { href: channelURL(id), dataset: { id }, title: c.purpose || c.header_text || (person && person.name) || c.label, tabindex: -1 },
     person ? h('span.side-ava', personAvatar(person, 18), statusDot(person.status)) : channelIcon(c),
     channelLabel(c), person && customStatus(person),
     h('span.spacer'),
@@ -165,14 +191,29 @@ function row(id) {
     c.mentions ? h('span.nav-badge.hot', String(c.mentions)) : c.unread ? h('span.nav-badge', c.unread > 99 ? '99+' : String(c.unread)) : null);
 }
 
-// paintRow answers the row already on screen, changed where needed: a picture that is made again, or
-// only taken out and put back, flashes.
-const painted = new Map(); // id → { el, html, picture }, as they were before the picture loaded
-function paintRow(id) {
-  const el = row(id), avatar = el.querySelector('.avatar'), old = painted.get(id);
+const loudest = list => ({ isLoud: list.some(c => c.mentions || (c.unread && !c.muted)), isHot: list.some(c => c.mentions) });
+// layoutRow says that there is news in a layout; how much is with its conversations.
+function layoutRow(s) {
+  const { isLoud, isHot } = loudest(conversationsOf(s).map(p => store.channel(p.id)).filter(Boolean)), rest = restOf(s).map(panelTitle).join(' · '), name = stageName(s);
+  const on = app.route.name === 'layout' && app.route.params.id === s.id;
+  return h('a.side-row.side-layout' + (on ? '.on' : '') + (cursor === LAYOUT + s.id ? '.cur' : '') + (isLoud ? '.unread' : ''), { href: layoutURL(s.id), dataset: { layout: s.id }, title: name + (rest ? '\n' + rest : ''), tabindex: -1 },
+    icon('layout-panel-left'), h('span.side-two', h('span.ch-label', name), rest && h('span.side-rest', rest)), h('span.spacer'), isLoud && h('i.side-news' + (isHot ? '.hot' : ''), { title: 'Unread messages' }));
+}
+// thingsLine is the line under a conversation: what hangs there, always on one line.
+function thingsLine(id, things) {
+  const more = things.length - THINGS;
+  return h('div.side-things', { dataset: { under: id } }, things.slice(0, THINGS).map(p => h('button.side-thing', { type: 'button', tabindex: -1, dataset: { key: keyOf(p) }, title: panelTitle(p) }, panelIcon(p), h('span', panelTitle(p)))),
+    more > 0 && h('button.side-thing.more', { type: 'button', tabindex: -1, title: things.slice(THINGS).map(panelTitle).join('\n') }, '+' + more));
+}
+
+// paint answers the element already on screen for a key, changed where needed: a picture that is made again, or only
+// taken out and put back, flashes.
+const painted = new Map(); // key → { el, html, picture }, as they were before the picture loaded
+function paint(key, el) {
+  const avatar = el.querySelector('.avatar'), old = painted.get(key);
   const now = { el, html: el.outerHTML, picture: avatar && avatar.outerHTML };
   const kept = old && old.el.querySelector('.avatar');
-  const isLost = kept && avatar.querySelector('img') && !kept.querySelector('img'); // it failed to load: try again
+  const isLost = kept && avatar && avatar.querySelector('img') && !kept.querySelector('img'); // it failed to load: try again
   if (old && old.html === now.html && !isLost) return old.el;
   if (kept && old.picture === now.picture && !isLost) {
     now.el = old.el;
@@ -181,7 +222,7 @@ function paintRow(id) {
     replaceBeside(kept, avatar);
     replaceBeside(kept.parentNode, avatar.parentNode);
   }
-  painted.set(id, now);
+  painted.set(key, now);
   return now.el;
 }
 // replaceBeside gives el, a first child, the siblings of another.
@@ -190,19 +231,28 @@ function replaceBeside(el, other) {
   while (other.nextSibling) el.parentNode.append(other.nextSibling);
 }
 
+const layoutsHead = h('div.side-sec', h('span', 'Layouts'), h('span.spacer'), h('button.btn.ghost.sq', { type: 'button', tabindex: -1, title: 'New layout: conversations side by side', 'aria-label': 'New layout', onclick: () => newLayout().catch(app.ui.errToast) }, icon('plus')));
+const ruler = h('div.side-ruler');
+
 function paintSide() {
   const t = current(), side = $('#side');
   if (!t || !list) return;
   const only = prefs.get('side.unread') === 'on', ids = visible();
-  const top = list.scrollTop;
   side.firstChild.replaceChildren(
     h('span.side-title', t.name), h('span.spacer'),
     h('button.btn.ghost.sq' + (only ? '.on' : ''), { title: only ? 'Show all channels' : 'Only show unread channels', 'aria-pressed': String(only), onclick: toggleUnread }, icon('circle-dot')),
     h('button.btn.ghost.sq', { title: t.kind === 'dm' ? 'New message' : 'Add a channel', onclick: e => addMenu(e, t) }, icon(t.kind === 'dm' ? 'message-square-plus' : 'plus')));
-  const rows = ids.length ? ids.map(paintRow) : [h('div.side-empty', filter ? 'No channel matches' : only ? 'Nothing unread' : 'No channels yet')];
+  const under = id => { const things = layouts.things(id); return things.length ? [paint('under ' + id, thingsLine(id, things))] : []; };
+  const above = shownLayouts(), channels = ids.flatMap(id => [paint(id, row(id)), ...under(id)]);
+  const rows = [
+    ...(filter && !above.length ? [] : [layoutsHead, ...above.map(s => paint(LAYOUT + s.id, layoutRow(s))), ruler]),
+    ...(channels.length ? channels : [h('div.side-empty', filter ? 'No channel matches' : only ? 'Nothing unread' : 'No channels yet')]),
+  ];
+  // What is read stays where it is when something above it comes or goes.
+  const mark = list.scrollTop > 0 && [...list.children].find(el => rows.includes(el) && el.offsetTop >= list.scrollTop), was = mark && mark.offsetTop - list.scrollTop;
   for (const el of [...list.children]) if (!rows.includes(el)) el.remove(); // first, or the rows after it all move
   rows.forEach((el, i) => { if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
-  list.scrollTop = top;
+  if (mark) list.scrollTop = mark.offsetTop - was;
 }
 function addMenu(e, t) {
   if (t.kind !== 'team') { app.commands.run('dm'); return; }
@@ -214,32 +264,74 @@ function addMenu(e, t) {
   ], r.left, r.bottom + 4);
 }
 
+const stageAt = id => (id ? layouts.get(id) : null);
 function onRow(e) {
+  const thing = e.target.closest('.side-thing');
+  if (thing) { openThing(thing.parentNode.dataset.under, thing.dataset.key); return; }
   const a = e.target.closest('a.side-row');
   if (!a || e.ctrlKey || e.metaKey || e.button) return;
   e.preventDefault();
-  cursor = a.dataset.id;
+  cursor = a.dataset.layout ? LAYOUT + a.dataset.layout : a.dataset.id;
   if (PHONE.matches) document.body.classList.add('no-side');
-  openChannel(cursor).catch(app.ui.errToast);
+  openAt(cursor).catch(app.ui.errToast);
+}
+// openThing goes to a conversation, with the focus on something that hangs under it.
+function openThing(id, key) {
+  if (PHONE.matches) document.body.classList.add('no-side');
+  app.go(channelURL(id), { alone: true });
+  if (key && app.stage) app.stage.reveal(key);
+}
+function onRowTwice(e) {
+  const a = e.target.closest('a.side-layout');
+  if (a) renameLayout(stageAt(a.dataset.layout)).catch(app.ui.errToast);
+}
+function onPress(e) {
+  const thing = e.target.closest('.side-thing[data-key]'), a = e.target.closest('a.side-row[data-id]');
+  if (thing) {
+    const from = layouts.desk(thing.parentNode.dataset.under), p = layouts.things(from.conversation).find(x => keyOf(x) === thing.dataset.key);
+    if (p) startDrag(e, { panel: p, from, label: panelTitle(p) });
+  } else if (a) startDrag(e, { panel: conversation(a.dataset.id), from: null, label: channelTitle(store.channel(a.dataset.id)) });
 }
 function onRowMenu(e) {
-  const a = e.target.closest('a.side-row');
-  if (!a) return;
+  const thing = e.target.closest('.side-thing[data-key]'), a = e.target.closest('a.side-row');
+  if (!thing && !a) return;
   e.preventDefault();
-  ctxMenu(channelMenu(a.dataset.id), e.clientX, e.clientY);
+  ctxMenu(thing ? thingMenu(thing.parentNode.dataset.under, thing.dataset.key) : a.dataset.layout ? layoutMenu(stageAt(a.dataset.layout)) : channelMenu(a.dataset.id), e.clientX, e.clientY);
+}
+const thingMenu = (id, key) => [{ label: 'Open', run: () => openThing(id, key) }, { label: 'Close', run: () => { const s = layouts.desk(id); if (app.stage && app.stage.id === s.id) app.stage.close(key); else layouts.remove(s, key); } }];
+const layoutMenu = s => [
+  { label: 'Open', run: () => app.go(layoutURL(s.id)) }, { label: 'Rename…', run: () => renameLayout(s).catch(app.ui.errToast) },
+  { label: 'Mark as read', disabled: !loudest(conversationsOf(s).map(p => store.channel(p.id)).filter(Boolean)).isLoud, run: () => Promise.all(conversationsOf(s).map(p => app.commands.run('channel.read', p.id))) }, '-',
+  { label: 'Close layout', run: () => closeLayout(s) },
+];
+// panelsMenu is the part of a channel's menu about panels and layouts.
+function panelsMenu(id) {
+  const things = layouts.things(id);
+  return [
+    { label: 'Open in split', run: () => split(conversation(id)).catch(app.ui.errToast) },
+    ...layouts.layoutsWith(id).map(s => ({ label: 'In layout: ' + stageName(s), run: () => app.go(layoutURL(s.id)) })),
+    ...(things.length ? [{ label: 'Keep as layout…', run: () => keepAsLayout(id).catch(app.ui.errToast) }, { label: 'Close the rest', run: () => closeThings(id) }] : []),
+  ];
+}
+function closeThings(id) {
+  const s = layouts.desk(id);
+  if (app.stage && app.stage.id === s.id) app.stage.show(layouts.keepOnly(s, 'channel:' + id)); else layouts.clear(id);
 }
 // channelMenu is what can be done with a channel, for its row and its title.
 export function channelMenu(id) {
   const c = store.channel(id), run = name => () => app.commands.run(name, id);
-  if (!c || c.type === 'localdm') return [{ label: 'Open', run: () => openChannel(id).catch(app.ui.errToast) }];
-  if (c.type === 'combined') return [{ label: 'Open', run: () => openChannel(id) }, { label: 'Mark as read', run: run('channel.read') }, { label: 'Summarize…', run: run('summarize') }];
+  if (!c || c.type === 'localdm') return [{ label: 'Open', run: () => openChannel(id).catch(app.ui.errToast) }, ...panelsMenu(id)];
+  if (c.type === 'combined') return [{ label: 'Open', run: () => openChannel(id) }, ...panelsMenu(id), '-', { label: 'Mark as read', run: run('channel.read') }, { label: 'Summarize…', run: run('summarize') }];
   return [
+    ...panelsMenu(id), '-',
     { label: 'Mark as read', disabled: !c.unread && !c.mentions, run: run('channel.read') },
     { label: c.muted ? 'Unmute' : 'Mute', run: run('channel.mute') }, '-',
     { label: isDirect(c) ? 'Details' : 'Channel info', hint: kbd(keys.first('channel_info')), run: run('channel.info') },
+    { label: 'Search here…', hint: kbd(keys.first('search_here')), run: run('search.here') },
     store.settings.summary && { label: 'Summarize…', run: run('summarize') },
     { label: 'Copy link', run: run('channel.link') },
     !isDirect(c) && { label: 'Add people…', run: run('channel.invite') },
+    c.type === 'G' && { label: c.own_name ? 'Change your name for this group…' : 'Your own name for this group…', run: run('channel.name') },
     !isDirect(c) && c.type !== 'G' && { label: 'Edit…', run: run('channel.edit') },
     store.settings.cache && { label: 'Index history…', run: run('channel.index') },
     ...(c.default || isDirect(c) || c.type === 'G' ? [] : ['-', { label: 'Leave channel', run: run('channel.leave') }, { label: 'Archive channel…', run: run('channel.archive') }]),

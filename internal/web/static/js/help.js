@@ -8,7 +8,7 @@ import { COMMANDS } from './complete.js';
 import { MODIFIERS } from './view_search.js';
 import { content } from './content.js';
 
-const NAMES = { global: 'Everywhere', channel: 'Channel', side: 'Channels', panel: 'Panel' };
+const NAMES = { global: 'Everywhere', channel: 'Channel', side: 'Channels', panel: 'Panel', stage: 'Panels', lightbox: 'File' };
 const SAMPLES = [['**bold**', '<strong>bold</strong>'], ['*italic*', '<em>italic</em>'], ['~~struck~~', '<del>struck</del>'], ['`code`', '<code>code</code>'], ['> quote', '<blockquote>quote</blockquote>'], ['[text](https://…)', '<a href="#">text</a>'], ['@name  ~channel  :emoji:', '']];
 
 export function openHelp() {

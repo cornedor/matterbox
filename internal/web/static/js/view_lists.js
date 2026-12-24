@@ -7,7 +7,10 @@ import api from './lib/api.js';
 import bus from './lib/bus.js';
 import { store, prefs } from './store.js';
 import { app, outsideSide } from './ctx.js';
-import { channelIcon, openChannel, openPost } from './channels.js';
+import { channelIcon, openChannel, openPost, permalink } from './channels.js';
+import { ctxMenu } from './lib/ctxmenu.js';
+import { copyText } from './content.js';
+import { splitPost } from './stage.js';
 import { message, snippet } from './message.js';
 import { bindActions } from './actions.js';
 import { readAll } from './commands.js';
@@ -88,6 +91,11 @@ export function mountFeed(_, host, bar) {
 export function hitRow(hit, open) {
   const el = h('div.hit', hit.before && hit.before.length > 0 && h('div.hit-near', hit.before.map(near)), message(hit.post, { path: hit.path, plain: true }), hit.after && hit.after.length > 0 && h('div.hit-near', hit.after.map(near)));
   const row = { el, post: hit.post };
+  el.oncontextmenu = e => {
+    if (e.target.closest('a[href]') || String(window.getSelection())) return;
+    e.preventDefault();
+    ctxMenu([{ label: 'Show in channel', run: () => open(row) }, { label: 'Open in split', run: () => splitPost(hit.post).catch(app.ui.errToast) }, { label: 'Copy link', run: () => copyText(permalink(hit.post), 'Link copied') }], e.clientX, e.clientY);
+  };
   el.ondblclick = () => open(row);
   el.append(h('button.btn.hit-open', { type: 'button', tabindex: -1, onclick: () => open(row) }, 'Show in channel'));
   return row;

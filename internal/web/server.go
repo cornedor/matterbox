@@ -203,7 +203,10 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, context.DeadlineExceeded):
 		code = http.StatusGatewayTimeout
 	}
-	w.Header().Set("Content-Type", "application/json")
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store") // a file sets its own headers before it fails
+	h.Del("Content-Disposition")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
@@ -428,7 +431,7 @@ func assets(root, adf fs.FS) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := files[r.URL.Path]
-		if a == nil && (path.Ext(r.URL.Path) == "" || strings.HasPrefix(r.URL.Path, "/c/")) {
+		if a == nil && (path.Ext(r.URL.Path) == "" || strings.HasPrefix(r.URL.Path, "/c/") || strings.HasPrefix(r.URL.Path, "/l/")) {
 			a = files["/"]
 		}
 		if a == nil || r.Method != http.MethodGet && r.Method != http.MethodHead {

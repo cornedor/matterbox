@@ -8,18 +8,19 @@ import api from './lib/api.js';
 import { app } from './ctx.js';
 import { content } from './content.js';
 import { jiraDocs } from './lib/adf.js';
+import { refPanel as asPanel } from './stage.js';
+import { keyOf } from './layouts.js';
 import { changeIcon, lookup, refPath, statusPill } from './refchip.js';
 
 const CI_ICONS = { success: 'circle-check', passed: 'circle-check', failed: 'circle-x', failure: 'circle-x', running: 'loader-circle', pending: 'circle-dot', canceled: 'circle-minus', cancelled: 'circle-minus', skipped: 'circle-minus', warning: 'circle-alert' };
 const CI_TONES = { success: 'ok', passed: 'ok', failed: 'err', failure: 'err', running: 'info', warning: 'warn' };
 const ciIcon = s => h('span.ci.' + (CI_TONES[s] || 'dim') + (s === 'running' ? '.spin' : ''), { title: s }, icon(CI_ICONS[s] || 'circle'));
-const hasFocus = () => app.panel.hasFocus();
 const link = url => h('a.btn.ghost.sq', { href: url, target: '_blank', rel: 'noopener noreferrer', title: 'Open in the browser' }, icon('external-link'));
 const comment = (c, body, reply) => h('article.comment', h('header', avatar(c.author, '', 22), h('b', c.author), h('time', { title: full(c.at) }, ago(c.at)), h('span.spacer'), reply && h('button.btn.ghost.sq', { type: 'button', title: 'Reply', onclick: () => reply(c) }, icon('reply'))), body);
 const row = (label, key, value, run) => [h('dt', label), h('dd', run ? h('button.edit', { type: 'button', onclick: run, title: key ? 'Change (' + kbd(keys.first(key)) + ')' : 'Change' }, value, icon('chevron-down')) : value)];
 
 // refPanel is what both share: loading, redrawing after a change, the refresh button.
-function refPanel(ref, scope, draw) {
+function refPanel(ref, scope, hasFocus, draw) {
   const el = h('div.pn-body', { tabindex: -1 }, h('div.empty', 'Loading…')), openLink = h('span');
   const st = { data: null, el };
   st.paint = () => { openLink.replaceChildren(link(st.data.url)); el.replaceChildren(...[].concat(draw(st.data)).filter(Boolean)); };
@@ -37,11 +38,11 @@ function refPanel(ref, scope, draw) {
 }
 
 // ---- Jira
-function jira({ key, scope }) {
+function jira({ key, scope, hasFocus }) {
   const ref = { kind: 'jira', key }, base = '/jira/' + key;
   let options = null;
   const docs = jiraDocs();
-  const st = refPanel(ref, scope, d => (docs.clear(), [
+  const st = refPanel(ref, scope, hasFocus, d => (docs.clear(), [
     h('h2.ref-title', d.summary),
     h('dl.facts.ref-facts', row('Status', 'jira_status', statusPill(d.status), status), row('Priority', 'jira_priority', d.priority || 'None', priority), row('Assignee', 'jira_assignee', d.assignee ? h('span.row', avatar(d.assignee, '', 20), d.assignee) : 'Nobody', assignee), row('Points', 'jira_points', d.points || '–', points),
       row('Type', '', d.type), row('Reporter', '', d.reporter), d.labels && d.labels.length > 0 && row('Labels', '', d.labels.map(l => h('span.chip', l))), row('Updated', '', h('span', { title: full(d.updated) }, ago(d.updated)))),
@@ -72,16 +73,16 @@ function jira({ key, scope }) {
   const o = { group: 'Jira', when: () => hasFocus() && !!st.data }, run = fn => () => fn().catch(app.ui.errToast);
   scope.act('jira_status', run(status), { ...o, bar: 'status' }).act('jira_priority', run(priority), { ...o, bar: 'priority' }).act('jira_points', run(points), o).act('jira_assignee', run(assignee), { ...o, bar: 'assignee' });
   scope.act('jira_comment', () => write(), { ...o, bar: 'comment' }).act('jira_reply', lastComment, o).act('open_attachment', () => app.openURL(st.data.url), { ...o, desc: 'open in Jira' });
-  return { title: h('span.row', icon('ticket'), key), el: st.el, actions: st.actions, focus: () => st.el.focus(), dispose: docs.clear };
+  return { title: h('span.row', icon('ticket'), key), el: st.el, actions: st.actions, keep: () => asPanel(ref), focus: () => st.el.focus(), dispose: docs.clear };
 }
 
 // ---- merge and pull requests
 const people = list => (list && list.length ? h('span.row.wrap', list.map(n => h('span.row', avatar(n, '', 20), n))) : 'Nobody');
 const isBad = s => s === 'failed' || s === 'failure';
-function change({ ref, scope }) {
+function change({ ref, scope, hasFocus }) {
   const base = refPath(ref).split('?')[0], q = '?repo=' + encodeURIComponent(ref.repo);
   let areAllShown = false;
-  const st = refPanel(ref, scope, d => [
+  const st = refPanel(ref, scope, hasFocus, d => [
     h('h2.ref-title', d.title),
     h('div.ref-state', h('span.pill.st-' + d.state, changeIcon(d), d.draft ? 'draft' : d.state), d.source && h('span.branches', h('code', d.source), '→', h('code', d.target))),
     !d.issue && d.state === 'opened' && h('div.row.wrap.ref-acts',
@@ -117,11 +118,15 @@ function change({ ref, scope }) {
   const o = { group: 'Merge request', when: () => hasFocus() && !!st.data }, isOpen = () => o.when() && st.data.state === 'opened' && !st.data.issue;
   scope.act('ref_approve', () => approve(), { ...o, when: isOpen, bar: 'approve' }).act('ref_merge', () => merge(), { ...o, when: () => isOpen() && st.data.mergeable, bar: 'merge' });
   scope.act('ref_jobs', jobs, { ...o, bar: 'checks' }).act('ref_diff', diff, { ...o, when: () => o.when() && st.data.reviewable, bar: 'diff' }).act('open_attachment', () => app.openURL(st.data.url), { ...o, desc: 'open in the browser' });
-  return { title: h('span.row', icon('git-pull-request'), ref.label), el: st.el, actions: st.actions, focus: () => st.el.focus() };
+  return { title: h('span.row', icon('git-pull-request'), ref.label), el: st.el, actions: st.actions, keep: () => asPanel(ref), focus: () => st.el.focus() };
 }
 
 export function registerRefs() {
   app.panel.register('jira', jira);
   app.panel.register('change', change);
-  app.openRef = r => app.panel.open(r.kind === 'jira' ? 'jira' : 'change', r.kind === 'jira' ? { key: r.key } : { ref: r }, { stack: app.panel.hasFocus() });
+  app.openRef = r => {
+    const p = asPanel(r);
+    if (app.stage && app.stage.has(keyOf(p))) { app.stage.reveal(keyOf(p)); return; }
+    app.panel.open(r.kind === 'jira' ? 'jira' : 'change', r.kind === 'jira' ? { key: r.key } : { ref: r }, { stack: app.panel.hasFocus() });
+  };
 }

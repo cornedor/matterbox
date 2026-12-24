@@ -5,20 +5,20 @@ import { keys, keyHint } from './keys.js';
 import { fuzzy } from './fuzzy.js';
 import { T } from './i18n.js';
 
-// toast('Moved', {kind:'ok'|'err'|'info', action:{label, run}, ms})
+// toast('Moved', {kind:'ok'|'err'|'info', action:{label, run}, ms}); `actions` for more than one button
 // A plain message (text, no action) goes to the key bar when it shows (lib/keybar.js): line(msg, kind, ms) → close, or null.
 let line = null;
 export const statusLine = fn => { line = fn; };
 
-export function toast(msg, { kind = 'info', action, ms } = {}) {
-  const inLine = line && typeof msg === 'string' && !action && line(msg, kind, ms || (kind === 'err' ? 6000 : 2800));
+export function toast(msg, { kind = 'info', action, actions = action ? [action] : [], ms } = {}) {
+  const inLine = line && typeof msg === 'string' && !actions.length && line(msg, kind, ms || (kind === 'err' ? 6000 : 2800));
   if (inLine) return inLine;
   const host = document.getElementById('toasts');
   const t = h('div.toast.' + kind, { role: kind === 'err' ? 'alert' : 'status' }, h('span', msg),
-    action && h('button.btn.link', { onclick: () => { action.run(); close(); } }, action.label));
+    actions.map(a => h('button.btn.link', { onclick: () => { a.run(); close(); } }, a.label)));
   const close = () => { t.remove(); };
   host.append(t);
-  setTimeout(close, ms || (kind === 'err' ? 6000 : action ? 6000 : 2800));
+  setTimeout(close, ms || (kind === 'err' || actions.length ? 6000 : 2800));
   return close;
 }
 export const errToast = e => toast(e && e.message ? e.message : String(e), { kind: 'err' });
