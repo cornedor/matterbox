@@ -312,7 +312,11 @@ func (s *Server) testGrammar(ctx context.Context, cfg *config.Config) (testView,
 	if err != nil {
 		return testView{Hint: "The address ends in /v2. LanguageTool has to run somewhere: on this machine, or a server you may use."}, err
 	}
-	return testView{Who: "LanguageTool", Detail: fmt.Sprintf("Found %d mistake(s) in “This are a test.”", len(found))}, nil
+	v := testView{Who: "LanguageTool"}
+	if len(found) > 0 {
+		v.Detail = "It found the mistake in “This are a test.”"
+	}
+	return v, nil
 }
 
 // suggestion is a value for a setting that the messages point to, with how

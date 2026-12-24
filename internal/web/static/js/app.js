@@ -53,6 +53,7 @@ function parse(url) {
   if (parts[0] === 'c' && parts[1]) return { name: 'channel', params: { id: parts[1], thread: parts[2] === 't' ? parts[3] : '', post: q.get('p') || '', reply: q.get('r') || '' }, key: 'c/' + parts[1] };
   if (parts[0] === 'l' && parts[1]) return { name: 'layout', params: { id: parts[1] }, key: 'l/' + parts[1] };
   if (parts[0] === 'diff' && parts[2]) return { name: 'diff', params: { forge: parts[1], number: parts[2], repo: q.get('repo') || '' }, key: u.pathname + u.search };
+  if (parts[0] === 'settings') return { name: 'settings', params: { page: parts[1] || '', item: parts[2] || '' }, key: u.pathname };
   if (parts.length === 1 && VIEWS[parts[0]] && !['channel', 'layout', 'diff'].includes(parts[0])) return { name: parts[0], params: { q: q.get('q') || '' }, key: u.pathname + u.search };
   return { name: '', params: {}, key: '' };
 }
@@ -223,7 +224,9 @@ Object.assign(app, { ui, bus, keys, prefs, panel, commands, openURL, channel: ''
 // ---- the shell
 function shell() {
   $('#search-btn').onclick = () => openPalette('goto');
-  $('#search-btn kbd').textContent = kbd(keys.first('switcher'));
+  const paintSearch = () => { const key = keys.first('switcher'); $('#search-btn kbd').textContent = key && kbd(key); $('#search-btn kbd').hidden = !key; };
+  paintSearch();
+  bus.on('config', () => { paintSearch(); globalKeys(); });
   $('#side-btn').onclick = () => nav.toggle();
   $('#me').onclick = meMenu;
   $('.brand').onclick = e => { e.preventDefault(); app.go('/feed'); };
@@ -265,8 +268,10 @@ function paintIndex(d) {
   el.replaceChildren(h('span.ind', { title: 'Indexing ' + channelTitle(store.channel(d.channel_id)) }, icon('database'), String(d.count)));
 }
 
+let globals = null;
 function globalKeys() {
-  const k = keys.scope('global'), g = { input: true, group: 'Everywhere' };
+  if (globals) globals.dispose();
+  const k = globals = keys.scope('global'), g = { input: true, group: 'Everywhere' };
   k.act('switcher', () => openPalette('goto'), { ...g, bar: 'go to' }).act('command_picker', () => openPalette('command'), { ...g, bar: 'commands' }).act('search_all', () => openPalette('search'), { ...g, bar: 'search' });
   if (keys.first('switcher') !== 'meta+k') k.bind('meta+k', () => openPalette('goto'), '', { ...g, hidden: true });
   k.act('help', openHelp, { group: 'Everywhere', bar: 'help' });

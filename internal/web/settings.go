@@ -67,6 +67,8 @@ type configView struct {
 	Remote   bool                  `json:"remote"`
 	OS       string                `json:"os"`
 	Daemon   daemonView            `json:"daemon"`
+	// Rules counts the rules that are on: with any, the built-in one is not.
+	Rules int `json:"rules"`
 }
 
 func (s *Server) getConfig(*http.Request) (any, error) {
@@ -81,6 +83,11 @@ func (s *Server) configView(cfg *config.Config) (v configView, err error) {
 	v = configView{Secrets: map[string]secretView{}, Remote: s.opt.Remote, OS: runtime.GOOS, Daemon: askDaemon(cfg, control.VerbStatus)}
 	if v.Path, err = config.Path(); err != nil {
 		return v, err
+	}
+	for _, r := range cfg.Rules {
+		if !r.Disabled {
+			v.Rules++
+		}
 	}
 	if v.Values, err = cfg.Plain(); err != nil {
 		return v, err

@@ -2,6 +2,7 @@
 // is typing. The server's events (GET /api/events) keep it current; views listen on the bus for the same event names.
 import api from './lib/api.js';
 import bus from './lib/bus.js';
+import { keys } from './lib/keys.js';
 import { PostList } from './posts.js';
 
 const LISTS_KEPT = 16;       // channels whose posts stay in memory
@@ -125,6 +126,7 @@ function sortDMs() {
 
 const handlers = {
   sidebar: d => store.adopt(d),
+  config(d) { store.settings = d.settings; store.kaomoji = d.kaomoji || []; keys.configure(d.keys); },
   channel(d) {
     const c = store.channels[d.id], list = store.lists.get(d.id);
     if (!c) return;

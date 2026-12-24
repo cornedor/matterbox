@@ -46,7 +46,7 @@ function menu(e, v, site) {
   ctxMenu([
     ...Object.entries({ image: 'Preview with image', compact: 'Compact preview', off: 'No previews' }).map(([mode, name]) => ({ label: name + ' for ' + site, current: mode === now, run: pick(mode) })), '-',
     { label: 'Open in a new tab', run: () => app.openURL(v.url) }, { label: 'Copy link', run: () => copyText(v.url, 'Link copied') },
-    { label: 'All sites…', run: () => app.go('/settings') },
+    { label: 'All sites…', run: () => app.go('/settings/links') },
   ], e.clientX, e.clientY);
 }
 

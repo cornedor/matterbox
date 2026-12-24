@@ -14,6 +14,7 @@ import { STATUSES, channelTitle, channelURL, directMessage, isDirect, joinChanne
 import { nav } from './nav.js';
 import { copyText } from './content.js';
 import { ACTIONS, allowed, labelOf, run as runAction } from './actions.js';
+import { PAGES } from './settings/pages.js';
 import { channelForm, statusForm, pickPeople } from './dialogs.js';
 
 const list = [];
@@ -50,7 +51,8 @@ export function registerCommands() {
   reg({ id: 'ask', title: 'Ask a question about your messages…', group: 'Go to', when: () => store.settings.ask, run: () => app.go('/ask') });
   reg({ id: 'sql', title: 'SQL on the message cache', group: 'Go to', when: () => store.settings.sql, run: () => app.go('/sql') });
   reg({ id: 'stats', title: 'Message statistics', group: 'Go to', when: () => store.settings.cache, run: () => app.go('/stats') });
-  reg({ id: 'settings', title: 'Settings: themes, fonts, notifications', group: 'Go to', spec: 'mod+,', run: () => app.go('/settings') });
+  reg({ id: 'settings', title: 'Settings', group: 'Go to', spec: 'mod+,', run: () => app.go('/settings') });
+  for (const p of PAGES) reg({ id: 'settings.' + p.id, title: 'Settings: ' + p.name.toLowerCase(), group: 'Settings', run: () => app.go('/settings/' + p.id) });
   reg({ id: 'keys', title: 'Keys and commands', group: 'Go to', key: 'help', run: () => app.help() });
   reg({ id: 'tour', title: 'Welcome tour', group: 'Go to', run: () => app.tour() });
 

@@ -27,6 +27,13 @@ export function fromConfig(spec) {
   return (mods.has('ctrl') ? 'ctrl+' : '') + (mods.has('alt') ? 'alt+' : '') + (mods.has('super') ? 'meta+' : '') + k;
 }
 
+const SPELLED = Object.fromEntries(Object.entries(NAMED).map(([name, key]) => [key, name]));
+// toConfig is the way back: the spelling of keyOf as the config has it.
+export function toConfig(spec) {
+  const [, mods, last] = /^((?:(?:ctrl|alt|meta|shift)\+)*)(.+)$/.exec(spec), isUpper = mods && /^[A-Z]$/.test(last);
+  return mods.replace('meta+', 'super+') + (isUpper ? 'shift+' : '') + (SPELLED[last] || (isUpper || /^F\d+$/.test(last) ? last.toLowerCase() : last));
+}
+
 const ALT_SIGNS = { Backslash: '\\', Minus: '-' };
 export function keyOf(e) {
   let k = e.key === ' ' ? 'Space' : e.key;
@@ -108,7 +115,12 @@ export const keys = {
   scope,
   onChange: fn => { listeners.add(fn); return () => listeners.delete(fn); },
   // configure takes the session's actions: [{id, desc, keys, changed}].
-  configure: list => { actions = new Map(list.map(a => [a.id, { ...a, specs: (a.keys || []).map(fromConfig) }])); },
+  // Binds that are there already follow.
+  configure: list => {
+    actions = new Map(list.map(a => [a.id, { ...a, specs: (a.keys || []).map(fromConfig) }]));
+    for (const s of scopes) for (const b of s.binds) if (b.id && actions.has(b.id)) b.specs = actions.get(b.id).specs.filter(b.only || (() => true)).map(plat);
+    notify();
+  },
   setSingle: on => { single = on; notify(); },
   actions: () => [...actions.values()],
   // is reports whether a key event is one of an action's keys; first is its first key, for hints.

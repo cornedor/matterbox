@@ -34,8 +34,8 @@ const STEPS = [
     hints: () => [act('open the box', 'switcher'), hint('next mode', 'Tab')] },
   { id: 'tickets', name: 'Tickets', icon: 'ticket', news: 'Jira and GitLab, right in the chat', title: 'Tickets and merge requests, right here',
     text: 'A Jira key or a GitLab or GitHub link gets a live status. Click it to read, comment, change the status or approve, without leaving the chat.',
-    hints: () => [act('open', 'open_reference'), act('status', 'jira_status'), act('approve', 'ref_approve'), !hasTickets() && h('span', 'Set up once in ', h('code', 'config.yaml'))] },
-  { id: 'look', name: 'Look', icon: 'sparkles', news: 'Themes and looks to pick from', title: 'Make it yours', tryIt: () => app.go('/settings'),
+    hints: () => [act('open', 'open_reference'), act('status', 'jira_status'), act('approve', 'ref_approve'), !hasTickets() && h('a', { href: '/settings/connections' }, 'Set it up')] },
+  { id: 'look', name: 'Look', icon: 'sparkles', news: 'Themes and looks to pick from', title: 'Make it yours', tryIt: () => app.go('/settings/theme'),
     text: () => 'Pick a theme and a look; matterbox changes with you. All ' + theme.presets.length + ' themes, the fonts and the spacing are in the settings.',
     hints: () => [hint('settings', 'mod+,')] },
   // On a phone the panels are tabs and there is nothing to drag.

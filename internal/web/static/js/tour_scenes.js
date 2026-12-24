@@ -66,7 +66,7 @@ function goto() {
   const row = (mark, name, sub) => ({ mark, name, sub });
   const places = [row('hash', 'planner', 'Harbor'), row('@mira', 'mira', 'Messages'), row('hash', 'Incidents', 'Harbor'), row('hash', 'Town Square', 'Harbor')];
   const commands = [row('', 'Feed: every unread message', 'Go to'), row('', 'Mark everything as read', 'Channel'), row('', 'Theme…', 'View'), row('', 'New layout…', 'Panels')];
-  const themed = [row('', '|The|me…', 'View'), row('', 'Next |the|me', 'View'), row('', 'Settings: |the|mes, fonts, notifications', 'Go to')];
+  const themed = [row('', '|The|me…', 'View'), row('', 'Next |the|me', 'View'), row('', 'Settings: |the|me and room', 'Settings')];
   const tide = [row('search', 'All results for “tide”', ''), row('@mira', 'the |tide| feed is back', 'Berth planner'), row('@aiko', '|Tide| feed stopped at 08:12', 'Incidents')];
   const names = ['Go to', 'Commands', 'Search'], mode = h('span.t-mode'), typed = h('span'), tabs = names.map(n => h('span', n)), list = h('div.t-rows');
   const press = [...caps(keys.first('switcher')).map(c => h('kbd.t-cap', c)), h('span.t-cap.t-tap', icon('search'))], start = h('div.t-caps', press);
