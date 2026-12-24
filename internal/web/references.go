@@ -9,10 +9,19 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/cornedor/adf/media"
+
 	"matterbox/internal/forge"
 	"matterbox/internal/jira"
 	"matterbox/internal/safeterm"
 )
+
+// jiraMediaPath is where the files of Jira's documents are, apart from /api/jira/
+// as an image in a message may call it (isPicture).
+const jiraMediaPath = "/api/jira-media/"
+
+// maxJiraFile is the largest file of an issue passed on.
+const maxJiraFile = 16 << 20
 
 func (s *Server) referenceRoutes() {
 	s.jiraRoute("GET", "", s.getIssue)
@@ -20,6 +29,7 @@ func (s *Server) referenceRoutes() {
 	s.jiraRoute("GET", "/users", s.issueUsers)
 	s.jiraRoute("PUT", "", s.updateIssue)
 	s.jiraRoute("POST", "/comments", s.commentIssue)
+	s.mux.HandleFunc("GET "+jiraMediaPath+"{key}/{media}", s.serveJiraMedia)
 	s.api("POST /highlight", highlightSpans)
 
 	s.forgeRoute("GET", "", s.getChange)
@@ -31,14 +41,42 @@ func (s *Server) referenceRoutes() {
 	s.forgeRoute("POST", "/threads/{thread}/resolve", s.resolveThread)
 }
 
+var errNoJira = unavailable("Jira is not configured")
+
 // jiraRoute registers an endpoint on one issue: /jira/{key}….
 func (s *Server) jiraRoute(method, suffix string, h func(r *http.Request, j *jira.Client, key string) (any, error)) {
 	s.api(method+" /jira/{key}"+suffix, func(r *http.Request) (any, error) {
 		if s.opt.Jira == nil || !s.opt.Jira.Enabled() {
-			return nil, unavailable("Jira is not configured")
+			return nil, errNoJira
 		}
 		return h(r, s.opt.Jira, r.PathValue("key"))
 	})
+}
+
+// serveJiraMedia answers a file a document of the issue names: a picture to
+// show, anything else to save.
+func (s *Server) serveJiraMedia(w http.ResponseWriter, r *http.Request) {
+	if s.opt.Jira == nil || !s.opt.Jira.Enabled() {
+		s.refuse(w, r, errNoJira)
+		return
+	}
+	name, body, err := s.opt.Jira.OpenMedia(r.Context(), r.PathValue("key"), r.PathValue("media"))
+	if err == nil {
+		defer body.Close()
+		w.Header().Set("Cache-Control", pictureCache)
+		err = media.Serve(w, body, name, maxJiraFile)
+	}
+	if err == nil {
+		return
+	}
+	w.Header().Del("Cache-Control")
+	switch {
+	case errors.Is(err, media.ErrNotFound):
+		err = httpError{http.StatusNotFound, err.Error()}
+	case errors.Is(err, media.ErrTooLarge):
+		err = httpError{http.StatusRequestEntityTooLarge, err.Error()}
+	}
+	s.refuse(w, r, err)
 }
 
 type issueView struct {
