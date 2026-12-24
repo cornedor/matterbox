@@ -650,6 +650,9 @@ func (m Model) allCommands() []switcherCommand {
 	if edits, ok := m.editChannelCommands(); ok {
 		contextual = append(contextual, edits...)
 	}
+	if name, ok := m.groupNameCommand(); ok {
+		contextual = append(contextual, name)
+	}
 	if actions, ok := m.channelActionCommands(); ok {
 		contextual = append(contextual, actions...)
 	}
