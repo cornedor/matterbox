@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -19,6 +20,7 @@ func (s *Server) referenceRoutes() {
 	s.jiraRoute("GET", "/users", s.issueUsers)
 	s.jiraRoute("PUT", "", s.updateIssue)
 	s.jiraRoute("POST", "/comments", s.commentIssue)
+	s.api("POST /highlight", highlightSpans)
 
 	s.forgeRoute("GET", "", s.getChange)
 	s.forgeRoute("POST", "/approve", s.approveChange)
@@ -40,29 +42,40 @@ func (s *Server) jiraRoute(method, suffix string, h func(r *http.Request, j *jir
 }
 
 type issueView struct {
-	Key         string        `json:"key"`
-	Summary     string        `json:"summary"`
-	Type        string        `json:"type"`
-	Status      string        `json:"status"`
-	Priority    string        `json:"priority"`
-	PriorityID  string        `json:"priority_id"`
-	Assignee    string        `json:"assignee"`
-	AssigneeID  string        `json:"assignee_id"`
-	Reporter    string        `json:"reporter"`
-	Points      string        `json:"points"`
-	Labels      []string      `json:"labels"`
-	Updated     time.Time     `json:"updated"`
-	URL         string        `json:"url"`
-	Description string        `json:"description"` // HTML
-	Comments    []commentView `json:"comments"`
-	Total       int           `json:"comment_total"`
+	Key         string          `json:"key"`
+	Summary     string          `json:"summary"`
+	Type        string          `json:"type"`
+	Status      string          `json:"status"`
+	Priority    string          `json:"priority"`
+	PriorityID  string          `json:"priority_id"`
+	Assignee    string          `json:"assignee"`
+	AssigneeID  string          `json:"assignee_id"`
+	Reporter    string          `json:"reporter"`
+	Points      string          `json:"points"`
+	Labels      []string        `json:"labels"`
+	Updated     time.Time       `json:"updated"`
+	URL         string          `json:"url"`
+	Site        string          `json:"site"`        // Jira's address, to know links to its issues by
+	Projects    []string        `json:"projects"`    // whose keys are links in a text; UTF-8 is none
+	Description json.RawMessage `json:"description"` // the ADF document, null for none
+	Comments    []commentView   `json:"comments"`
+	Total       int             `json:"comment_total"`
 }
 
 type commentView struct {
-	Author   string    `json:"author"`
-	AuthorID string    `json:"author_id"`
-	HTML     string    `json:"html"`
-	At       time.Time `json:"at"`
+	Author   string          `json:"author"`
+	AuthorID string          `json:"author_id"`
+	Doc      json.RawMessage `json:"doc"` // the ADF document
+	At       time.Time       `json:"at"`
+}
+
+// filled is doc, or null when nothing is in it.
+func filled(doc json.RawMessage) json.RawMessage {
+	var d struct{ Content []json.RawMessage }
+	if json.Unmarshal(doc, &d) != nil || len(d.Content) == 0 {
+		return nil
+	}
+	return doc
 }
 
 func (s *Server) getIssue(r *http.Request, j *jira.Client, key string) (any, error) {
@@ -76,10 +89,10 @@ func (s *Server) getIssue(r *http.Request, j *jira.Client, key string) (any, err
 	v := issueView{
 		Key: is.Key, Summary: safeterm.Line(is.Summary), Type: is.Type, Status: is.Status, Priority: is.Priority, PriorityID: is.PriorityID,
 		Assignee: safeterm.Line(is.Assignee), AssigneeID: is.AssigneeAccountID, Reporter: safeterm.Line(is.Reporter), Points: is.StoryPoints,
-		Labels: orEmpty(is.Labels), Updated: is.Updated, URL: webURL(is.URL), Description: s.render.message(is.Description), Comments: []commentView{}, Total: is.CommentTotal,
+		Labels: orEmpty(is.Labels), Updated: is.Updated, URL: webURL(is.URL), Site: j.BaseURL(), Projects: orEmpty(s.cfg.Jira.Projects), Description: filled(is.DescriptionDoc), Comments: []commentView{}, Total: is.CommentTotal,
 	}
 	for _, c := range is.Comments {
-		v.Comments = append(v.Comments, commentView{Author: safeterm.Line(c.Author), AuthorID: c.AuthorID, HTML: s.render.message(c.Body), At: c.Created})
+		v.Comments = append(v.Comments, commentView{Author: safeterm.Line(c.Author), AuthorID: c.AuthorID, Doc: c.BodyDoc, At: c.Created})
 	}
 	return v, nil
 }

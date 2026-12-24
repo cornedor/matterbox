@@ -32,6 +32,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	adfweb "github.com/cornedor/adf/web"
 	"github.com/mattermost/mattermost/server/public/model"
 
 	"matterbox/internal/config"
@@ -134,7 +135,7 @@ func (s *Server) routes() {
 	if err != nil {
 		panic(err) // the embed directive names this directory
 	}
-	s.mux.Handle("/", assets(sub))
+	s.mux.Handle("/", assets(sub, adfweb.FS))
 }
 
 // handler is a JSON endpoint: the result is encoded, an error becomes {error}
@@ -379,7 +380,7 @@ var assetTypes = map[string]string{
 	".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".png": "image/png",
 }
 
-func loadAssets(root fs.FS) map[string]*asset {
+func loadAssets(root fs.FS, edit func(p string, b []byte) []byte) map[string]*asset {
 	files := map[string]*asset{}
 	_ = fs.WalkDir(root, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -388,6 +389,9 @@ func loadAssets(root fs.FS) map[string]*asset {
 		b, err := fs.ReadFile(root, p)
 		if err != nil {
 			return err
+		}
+		if edit != nil {
+			b = edit(p, b)
 		}
 		sum := sha256.Sum256(b)
 		a := &asset{plain: b, etag: `"` + hex.EncodeToString(sum[:8]) + `"`, ctype: assetTypes[path.Ext(p)]}
@@ -401,15 +405,27 @@ func loadAssets(root fs.FS) map[string]*asset {
 		files["/"+p] = a
 		return nil
 	})
-	files["/"] = files["/index.html"]
 	return files
 }
 
 // assets serves the frontend from memory: the request path is only a lookup
 // key. A path without an extension is a page of the app, so it gets the shell;
 // so does a channel's, whose name may hold a dot.
-func assets(root fs.FS) http.Handler {
-	files := loadAssets(root)
+//
+// adf is what draws Jira's documents, served under /adf/. Its stylesheets hold
+// general names (.md, .pill), so they are nested in .adf-doc, the box
+// js/lib/adf.js draws in, to leave the rest of the page alone.
+func assets(root, adf fs.FS) http.Handler {
+	files := loadAssets(root, nil)
+	files["/"] = files["/index.html"]
+	for p, a := range loadAssets(adf, func(p string, b []byte) []byte {
+		if path.Ext(p) == ".css" {
+			return slices.Concat([]byte(".adf-doc {\n"), b, []byte("}\n"))
+		}
+		return b
+	}) {
+		files["/adf"+p] = a
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := files[r.URL.Path]
 		if a == nil && (path.Ext(r.URL.Path) == "" || strings.HasPrefix(r.URL.Path, "/c/")) {

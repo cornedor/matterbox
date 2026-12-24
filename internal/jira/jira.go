@@ -6,7 +6,7 @@
 //
 // Cloud only: authentication is HTTP Basic with an account email and an API
 // token (id.atlassian.com → API tokens), and descriptions come back as ADF
-// (Atlassian Document Format) JSON, which adfToMarkdown flattens to markdown.
+// (Atlassian Document Format) JSON, which adf.ToPlainMarkdown flattens to markdown.
 package jira
 
 import (
@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cornedor/adf"
 )
 
 // errNotConfigured is returned by every call when the client lacks a base URL
@@ -117,18 +119,19 @@ func (c *Client) BrowseURL(key string) string {
 // Issue is the flattened, render-ready form of a Jira issue. Description is
 // markdown (converted from ADF); the rest are plain strings ready to label.
 type Issue struct {
-	Key         string
-	Summary     string
-	Type        string
-	Status      string
-	Priority    string
-	Assignee    string
-	Reporter    string
-	Labels      []string
-	Updated     time.Time
-	URL         string
-	Description string
-	StoryPoints string // formatted estimate (e.g. "5", "2.5"), "" when unset
+	Key            string
+	Summary        string
+	Type           string
+	Status         string
+	Priority       string
+	Assignee       string
+	Reporter       string
+	Labels         []string
+	Updated        time.Time
+	URL            string
+	Description    string
+	DescriptionDoc json.RawMessage // the ADF document Description was made of
+	StoryPoints    string          // formatted estimate (e.g. "5", "2.5"), "" when unset
 
 	// Comments is the issue's comment thread (oldest first, the order the API
 	// returns), flattened for display. CommentTotal is the server's total — it
@@ -150,16 +153,14 @@ type Comment struct {
 	Author   string
 	AuthorID string
 	Body     string
+	BodyDoc  json.RawMessage // the ADF document Body was made of
 	Created  time.Time
 }
 
 // Mention names a user to ping in a comment. AddComment turns it into a real
 // ADF mention node — the only form Jira notifies on; plain "@name" text does
 // not.
-type Mention struct {
-	AccountID   string
-	DisplayName string
-}
+type Mention = adf.Mention
 
 // Option is a pickable choice with a stable id and a human label — a workflow
 // transition (id = transition id, Name = the resulting status) or a priority.
@@ -207,7 +208,7 @@ type user struct {
 }
 
 // apiComment mirrors one entry of the issue's inline comment field. Body is the
-// ADF document, flattened to markdown via adfToMarkdown.
+// ADF document, flattened to markdown via adf.ToPlainMarkdown.
 type apiComment struct {
 	Author  *user           `json:"author"`
 	Body    json.RawMessage `json:"body"`
@@ -353,12 +354,13 @@ func statusError(code int, what string, body []byte) error {
 
 func (c *Client) toIssue(a apiIssue) *Issue {
 	iss := &Issue{
-		Key:         a.Key,
-		Summary:     a.Fields.Summary,
-		Labels:      a.Fields.Labels,
-		URL:         c.BrowseURL(a.Key),
-		Description: adfToMarkdown(a.Fields.Description),
-		Assignee:    "Unassigned",
+		Key:            a.Key,
+		Summary:        a.Fields.Summary,
+		Labels:         a.Fields.Labels,
+		URL:            c.BrowseURL(a.Key),
+		Description:    adf.ToPlainMarkdown(a.Fields.Description),
+		DescriptionDoc: a.Fields.Description,
+		Assignee:       "Unassigned",
 	}
 	if a.Fields.Status != nil {
 		iss.Status = a.Fields.Status.Name
@@ -384,7 +386,7 @@ func (c *Client) toIssue(a apiIssue) *Issue {
 	if a.Fields.Comment != nil {
 		iss.CommentTotal = a.Fields.Comment.Total
 		for _, ac := range a.Fields.Comment.Comments {
-			cm := Comment{Body: adfToMarkdown(ac.Body)}
+			cm := Comment{Body: adf.ToPlainMarkdown(ac.Body), BodyDoc: ac.Body}
 			if ac.Author != nil {
 				cm.Author = ac.Author.DisplayName
 				cm.AuthorID = ac.Author.AccountID
@@ -672,7 +674,7 @@ func (c *Client) SetStoryPoints(ctx context.Context, key, raw string) error {
 
 // AddComment posts text as a new comment on the issue, then invalidates the
 // cache so the next Get includes it. text is plain (blank lines separate
-// paragraphs, "> " lines become a blockquote — see textToADF); when mention is
+// paragraphs, "> " lines become a blockquote — see adf.FromText); when mention is
 // non-nil the comment opens with a real @mention of that user, which is what a
 // reply uses to actually notify them.
 func (c *Client) AddComment(ctx context.Context, key, text string, mention *Mention) error {
@@ -682,7 +684,7 @@ func (c *Client) AddComment(ctx context.Context, key, text string, mention *Ment
 	if strings.TrimSpace(text) == "" && mention == nil {
 		return fmt.Errorf("jira: empty comment")
 	}
-	body := map[string]any{"body": textToADF(text, mention)}
+	body := map[string]any{"body": adf.FromText(text, mention)}
 	path := "/rest/api/3/issue/" + url.PathEscape(key) + "/comment"
 	if err := c.do(ctx, http.MethodPost, path, key, body, nil); err != nil {
 		return err

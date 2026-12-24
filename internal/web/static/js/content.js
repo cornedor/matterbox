@@ -37,6 +37,12 @@ const permalinkID = href => {
   return m && own.includes(u.host) ? m[1] : '';
 };
 
+// permalinkOf is the post a plain click on a link of this server is for, '' when it is another one.
+export const permalinkOf = e => {
+  const a = e.target.closest('a[href]');
+  return (a && !e.ctrlKey && !e.metaKey && permalinkID(a.href)) || '';
+};
+
 const CLICKS = [
   ['.code-copy', el => copyText(el.closest('.code').querySelector('code').textContent, 'Code copied')],
   ['.fx-spoiler:not(.open)', el => el.classList.add('open')],
@@ -57,7 +63,7 @@ export function initContent() {
     const hit = CLICKS.map(([sel, fn]) => [e.target.closest(sel), fn]).find(([el]) => el);
     try {
       if (hit) { e.preventDefault(); await hit[1](hit[0]); return; }
-      const a = e.target.closest('a[href]'), id = a && !e.ctrlKey && !e.metaKey && permalinkID(a.href);
+      const id = permalinkOf(e);
       if (id) { e.preventDefault(); await openPostID(id); }
     } catch (err) { app.ui.errToast(err); }
   });
