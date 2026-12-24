@@ -8,21 +8,20 @@ import theme from './lib/theme.js';
 import { store, prefs } from './store.js';
 import { app } from './ctx.js';
 import { PHONE } from './stage.js';
-import { SCENES, logo } from './tour_scenes.js';
+import { SCENES, isUsable, logo } from './tour_scenes.js';
 
 const SEEN = 'tour.seen'; // the preference that holds the ids of the steps somebody has seen
 const CALM = matchMedia('(prefers-reduced-motion: reduce)');
 
 // hint is a key with what it does; nothing for a key that is not set, or that the settings turned off.
 function hint(label, ...specs) {
-  const isUsable = s => s && !(s.length === 1 && prefs.get('charkeys') === 'off');
   return specs.every(isUsable) && h('span.tour-key', specs.map(s => h('kbd', kbd(s))), ' ' + label);
 }
 const act = (label, ...ids) => hint(label, ...ids.map(keys.first));
 const hasTickets = () => store.settings.jira || (store.settings.forges || []).length > 0;
 
 // news is the line in the notice, tryIt what its last button does.
-const WELCOME = { id: 'welcome', title: 'Welcome to matterbox', text: 'A quick look at what helps you get through your messages. Skip what you know already, and try the rest right here.' };
+const WELCOME = { id: 'welcome', title: 'Welcome to matterbox', text: 'A quick look at what helps you get through your messages. Skip what you know already: the tour stays in the command list.' };
 const STEPS = [
   { id: 'feed', name: 'Feed', icon: 'inbox', news: 'Every unread message on one page', title: 'Start with the feed', tryIt: () => app.go('/feed'),
     text: 'Everything unread, from every channel and conversation, on one page. Read it from top to bottom and mark each one off as you go.',
@@ -44,6 +43,9 @@ const STEPS = [
     text: 'Drag a channel next to the one you are in, or open a thread, ticket or file in a split. Drag the line between them to resize.',
     hints: () => [hint('split', 'alt+\\'), hint('zoom', 'alt+z'), hint('close', 'alt+x')] },
 ];
+
+// The keys of the steps that open something work from the window too: they close it and do what they always do.
+const LIVE = [[() => keys.first('switcher'), () => app.palette('goto')], [() => keys.first('search_all'), () => app.palette('search'), () => store.settings.cache], [() => 'mod+,', () => app.go('/settings')]];
 
 const offered = () => STEPS.filter(s => !s.when || s.when());
 const seen = () => prefs.get(SEEN).split(',').filter(Boolean);
@@ -110,14 +112,15 @@ export function openTour({ steps = [WELCOME, ...offered()], isNews = false, onCl
     skip.hidden = isLast && !isNews;
     next.textContent = isLast ? (isNews && s.tryIt ? 'Try it' : isNews ? 'Got it' : 'Open the feed') : at === 0 && s === WELCOME ? 'Show me around' : 'Next';
   }
+  for (const [spec, run, when] of LIVE) if (isUsable(spec()) && (!when || when())) m.scope.bind(spec(), () => leave(run), '', { input: true, hidden: true });
+  function leave(then) { whenClosed = then; m.close(); }
   function forward() {
     if (at < steps.length - 1) { go(at + 1); return; }
-    whenClosed = isNews ? steps[at].tryIt : () => app.go('/feed');
-    m.close();
+    leave(isNews ? steps[at].tryIt : () => app.go('/feed'));
   }
   function closed() {
-    player.stop();
-    remember(steps.filter(s => s !== WELCOME));
+    if (player) player.stop();
+    remember(isNews ? steps : STEPS); // the whole tour: what this device or a setting left out is no news later
     onClose();
     if (whenClosed) whenClosed();
   }

@@ -8,7 +8,10 @@ import { avatar } from './lib/badge.js';
 import { hue } from './lib/fmt.js';
 import theme from './lib/theme.js';
 import { look, LOOKS } from './lib/look.js';
-import { app } from './ctx.js';
+import { prefs } from './store.js';
+
+// isUsable: a key that is set, and that the settings did not turn off with the single keys.
+export const isUsable = spec => !!spec && !(spec.length === 1 && prefs.get('charkeys') === 'off');
 
 const face = (name, size = 20) => avatar(name, '', size);
 const cut = (...kids) => h('span.t-cut', ...kids);
@@ -24,14 +27,14 @@ const welcome = () => ({ el: h('div.t-fit.t-welcome', hidden, logo()) });
 function feed() {
   const card = (where, name, text, isMine) => h('div.t-card' + (isMine ? '.mine' : ''), h('div.t-where', icon(where === name ? 'at-sign' : 'hash'), cut(where), h('span.t-badge', '1')), h('div.t-said', face(name), h('b', name), cut(text)));
   const cards = [card('Harbor / Berth planner', 'mira', [h('span.t-at', '@you'), ' the tide feed is back.'], true), card('mira', 'mira', 'Do you have time for a review today?', true), card('Harbor / Builds', 'jonas', 'The pipeline is slow today.')];
-  const count = h('span.dim'), key = h('kbd', kbd(keys.first('mark_read'))), done = h('div.t-done', icon('check-check'), h('b', 'You are all caught up'));
+  const count = h('span.dim'), spec = keys.first('mark_read'), key = h('kbd', isUsable(spec) && kbd(spec)), done = h('div.t-done', icon('check-check'), h('b', 'You are all caught up'));
   return {
-    el: h('div.t-fit', hidden, h('div.t-top', icon('inbox'), h('b', 'Feed'), count, h('span.spacer'), key, h('span.dim', 'mark read')), cards, done),
+    el: h('div.t-fit', hidden, h('div.t-top', icon('inbox'), h('b', 'Feed'), count, h('span.spacer'), isUsable(spec) && [key, h('span.dim', 'mark read')]), cards, done),
     film: [{ d: 1500, read: 0 }, { d: 260, read: 0, isPressed: true }, { d: 1200, read: 1 }, { d: 260, read: 1, isPressed: true }, { d: 1000, read: 2 }, { d: 260, read: 2, isPressed: true }, { d: 2800, read: 3 }],
     rest: 0,
     paint({ read, isPressed = false }) {
       cards.forEach((c, i) => { c.classList.toggle('gone', i < read); c.classList.toggle('sel', i === read); });
-      key.classList.toggle('hit', isPressed);
+      key.classList.toggle('pressed', isPressed);
       done.classList.toggle('on', read === cards.length);
       count.textContent = read < cards.length ? cards.length - read + ' unread' : '';
     },
@@ -82,7 +85,7 @@ function goto() {
     paint({ isClosed = false, isPressed = false, at = 0, q = '', rows = places }) {
       start.classList.toggle('off', !isClosed);
       box.classList.toggle('off', isClosed);
-      for (const p of press) p.classList.toggle('hit', isPressed);
+      for (const p of press) p.classList.toggle('pressed', isPressed);
       mode.textContent = names[at];
       typed.textContent = q;
       tabs.forEach((t, i) => t.classList.toggle('on', i === at));
@@ -146,17 +149,20 @@ function appearance(player) {
     return h('button.t-theme', { type: 'button', onclick: () => { player.stop(); theme.set(id); show(''); } }, box, cut(name));
   });
   const lookButtons = LOOKS.map(l => h('button', { type: 'button', title: l.desc, onclick: () => useLook(l) }, l.name));
+  const undo = h('button.btn.ghost', { type: 'button', hidden: true, title: 'Back to your own mix' }, 'Undo');
   const el = h('div.t-app.t-appearance', talk, h('div.t-themes', { role: 'group', 'aria-label': 'Theme' }, swatches));
   // show puts a theme on the example; '' is the one matterbox has.
   function show(id) {
     wear(el, colours.get(id));
-    swatches.forEach((b, i) => { const isOn = THEMES[i][0] === (id || theme.current); b.classList.toggle('on', isOn); b.setAttribute('aria-pressed', String(isOn)); });
+    swatches.forEach((b, i) => { const own = THEMES[i][0], isOn = own === theme.current; b.classList.toggle('on', isOn); b.classList.toggle('shown', own === id); b.setAttribute('aria-pressed', String(isOn)); });
   }
   function useLook(l) {
     const before = look.state(), wasOwn = look.current.isChanged;
     look.apply(l.id);
     paintLook();
-    if (wasOwn) app.ui.toast('Look: ' + l.name, { action: { label: 'Undo', run: () => { look.restore(before); paintLook(); } } });
+    if (!wasOwn) return;
+    undo.hidden = false;
+    undo.onclick = () => { look.restore(before); paintLook(); undo.hidden = true; lookButtons[0].focus(); };
   }
   function paintLook() {
     talk.dataset.example = look.current.id;
@@ -164,7 +170,7 @@ function appearance(player) {
   }
   paintLook();
   return {
-    el, extra: h('div.seg', { role: 'group', 'aria-label': 'Look' }, lookButtons),
+    el, extra: h('span', h('div.seg', { role: 'group', 'aria-label': 'Look' }, lookButtons), undo),
     film: ['dark', 'tokyonight', 'rosepine-dawn', 'catppuccin', 'solarized-light', 'nord'].map(id => ({ d: 1600, theme: id })),
     rest: -1, // the theme in use
     paint: f => show(f ? f.theme : ''),
@@ -194,6 +200,7 @@ function panels(player) {
   }
   const resize = r => size(Math.min(100 - NARROWEST, Math.max(NARROWEST, r)));
   const hold = () => { isResting = false; player.stop(); };
+  divider.onfocus = hold; // or it would go away under the focus
   divider.onpointerdown = e => {
     e.preventDefault();
     hold();
