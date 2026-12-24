@@ -31,6 +31,8 @@ const (
 	sqlMaxRows    = 1000
 	// upstreamCalls is how many requests one page may have under way at once.
 	upstreamCalls = 6
+	// namesWait is how long found messages wait for the names of their authors.
+	namesWait = 700 * time.Millisecond
 )
 
 func (s *Server) searchRoutes() {
@@ -110,8 +112,8 @@ func (s *Server) search(ctx context.Context, q ui.SearchQuery, words ui.SearchWo
 	text := strings.Join(slices.Concat(words.Phrases, words.Words), " ")
 	spec := store.SearchSpec{AllOf: words.Words, Phrases: words.Phrases, NoneOf: words.Not, ChannelIDs: scope, AuthorIDs: authors, After: words.After, Before: words.Before}
 	switch {
-	case text == "" && len(words.Not) > 0:
-		return nil, "keyword", nil // everything but a word is no search
+	case text == "" && authors == nil && words.After == 0 && words.Before == 0:
+		return nil, "keyword", nil // everything, or everything but a word, is no search
 	case text == "":
 		hits, err = s.store.Latest(spec, limit, searchContext)
 		return hits, "keyword", err
@@ -125,7 +127,7 @@ func (s *Server) search(ctx context.Context, q ui.SearchQuery, words ui.SearchWo
 		return nil, "", unavailable("semantic search is unavailable: is the embeddings server up? (scripts/llama-embeddings.sh)")
 	}
 	tag := semindex.ModelTag(now.cfg.Embeddings.Model, now.cfg.Embeddings.Dim)
-	hits, _, err = s.store.SearchHybrid(text, vec, tag, store.HybridScope{ChannelIDs: scope, AuthorIDs: authors, After: words.After, Before: words.Before}, limit, 0, searchContext)
+	hits, _, err = s.store.SearchHybrid(text, vec, tag, store.HybridScope{ChannelIDs: scope, AuthorIDs: authors, After: words.After, Before: words.Before, NoneOf: words.Not}, limit, 0, searchContext)
 	return hits, "semantic", err
 }
 

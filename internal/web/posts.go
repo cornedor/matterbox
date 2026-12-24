@@ -153,14 +153,24 @@ func (s *Server) views(ctx context.Context, posts []*model.Post) []postView {
 	return out
 }
 
-// localViews are views of what the cache has, which don't wait for the server: a
-// name it doesn't know yet comes in a "people" event.
-func (s *Server) localViews(ctx context.Context, posts []*model.Post) []postView {
+// localViews are views of what the cache has, which wait no longer than that for
+// the server: a name it doesn't know by then comes in a "people" event.
+func (s *Server) localViews(ctx context.Context, posts []*model.Post, wait time.Duration) []postView {
+	known := make(chan struct{})
+	go func() {
+		defer close(known)
+		s.hub.within(context.WithoutCancel(ctx), resyncTimeout, func(ctx context.Context) { s.learnAuthors(ctx, posts) })
+	}()
+	if wait > 0 {
+		select {
+		case <-known:
+		case <-time.After(wait):
+		}
+	}
 	out := make([]postView, 0, len(posts))
 	for _, p := range posts {
 		out = append(out, s.buildView(p))
 	}
-	go s.hub.within(context.WithoutCancel(ctx), resyncTimeout, func(ctx context.Context) { s.learnAuthors(ctx, posts) })
 	return out
 }
 
@@ -478,7 +488,7 @@ func (s *Server) cachedPage(ctx context.Context, ids []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	page.Posts = s.localViews(ctx, posts)
+	page.Posts = s.localViews(ctx, posts, 0) // the page from the server comes right after
 	return page, nil
 }
 
@@ -741,6 +751,9 @@ func (s *Server) deletePost(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if s.store != nil {
+		if p, err := s.store.Post(id); err == nil && p != nil {
+			s.hub.cachedTo(p.ChannelId)
+		}
 		if err := s.store.Delete(&model.Post{Id: id, DeleteAt: model.GetMillis()}); err != nil {
 			s.log.Warn("cache deletion", "post", id, "error", err)
 		}
@@ -931,7 +944,7 @@ func (s *Server) locatedHits(ctx context.Context, hits []store.SearchHit) []loca
 	for _, h := range hits {
 		all = slices.Concat(all, []*model.Post{h.Match}, h.Before, h.After)
 	}
-	views := s.localViews(ctx, all)
+	views := s.localViews(ctx, all, namesWait)
 	take := func(n int) []postView {
 		part := views[:n:n]
 		views = views[n:]

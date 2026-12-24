@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -133,63 +134,94 @@ type draftView struct {
 
 func draftKey(channelID, rootID string) string { return channelID + ":" + rootID }
 
-// drafts reads the unsent messages the server keeps for the user. When that
-// fails or takes long the answer is nil, which the page takes for "not known":
-// it gets them later, in an event.
-func (s *Server) drafts(ctx context.Context) []draftView {
-	got := make(chan []draftView, 1)
-	go s.hub.within(context.WithoutCancel(ctx), resyncTimeout, func(ctx context.Context) {
-		list, err := s.loadDrafts(ctx)
-		if err != nil {
-			s.log.Warn("load drafts", "error", err)
-		}
-		got <- list
-	})
-	select {
-	case list := <-got:
-		return list
-	case <-time.After(draftsWait):
-		go func() {
-			if list := <-got; list != nil {
-				s.hub.out.send("drafts", list)
-			}
-		}()
-		return nil
+// keepDraft notes what a draft is now; nil when it is gone.
+func (h *hub) keepDraft(key string, d *model.Draft) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.draftMove++
+	h.draftMoves[key] = h.draftMove
+	if d == nil {
+		delete(h.drafts, key)
+	} else {
+		h.drafts[key] = d
 	}
 }
 
-func (s *Server) loadDrafts(ctx context.Context) ([]draftView, error) {
-	s.hub.mu.RLock()
-	me, teams := s.hub.me.Id, slices.Clone(s.hub.teams)
-	s.hub.mu.RUnlock()
-	lists := make([][]*model.Draft, len(teams))
-	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(upstreamCalls)
-	for i, t := range teams {
-		g.Go(func() (err error) {
-			lists[i], err = s.client.GetDrafts(ctx, me, t.Id)
-			return err
-		})
-	}
-	if err := g.Wait(); err != nil {
-		return nil, err
-	}
-	out := []draftView{}
-	known := map[string]*model.Draft{}
-	for _, d := range slices.Concat(lists...) {
-		key := draftKey(d.ChannelId, d.RootId)
-		if known[key] != nil {
-			continue // a DM's draft comes back under every team
+// drafts reads the unsent messages the server keeps for the user. The page takes
+// away every draft that is not in the answer, so when not all are known in time
+// that is nil. What is known comes in an event then, which only adds.
+func (s *Server) drafts(ctx context.Context) []draftView {
+	whole := make(chan bool, 1)
+	go s.hub.within(context.WithoutCancel(ctx), resyncTimeout, func(ctx context.Context) { whole <- s.loadDrafts(ctx) })
+	late := func() { s.hub.out.send("drafts", s.hub.draftViews()) }
+	select {
+	case isWhole := <-whole:
+		if isWhole {
+			return s.hub.draftViews()
 		}
-		known[key] = d
+		time.AfterFunc(draftsWait, late) // the page may not listen yet
+	case <-time.After(draftsWait):
+		go func() { <-whole; late() }()
+	}
+	return nil
+}
+
+func (h *hub) draftViews() []draftView {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := []draftView{}
+	for _, d := range h.drafts {
 		if strings.TrimSpace(d.Message) != "" {
 			out = append(out, draftView{ChannelID: d.ChannelId, RootID: d.RootId, Message: d.Message, UpdateAt: d.UpdateAt})
 		}
 	}
+	return out
+}
+
+// loadDrafts asks every team. isWhole is false when one of them gave no answer.
+func (s *Server) loadDrafts(ctx context.Context) (isWhole bool) {
+	s.hub.mu.RLock()
+	me, teams, start := s.hub.me.Id, slices.Clone(s.hub.teams), s.hub.draftMove
+	s.hub.mu.RUnlock()
+	lists := make([][]*model.Draft, len(teams))
+	var failed atomic.Bool
+	var g errgroup.Group
+	g.SetLimit(upstreamCalls)
+	for i, t := range teams {
+		g.Go(func() (err error) {
+			if lists[i], err = s.client.GetDrafts(ctx, me, t.Id); err != nil {
+				s.log.Warn("load drafts", "team", t.Id, "error", err)
+				failed.Store(true)
+			}
+			return nil // the others go on
+		})
+	}
+	_ = g.Wait()
+	known := map[string]*model.Draft{} // a DM's draft comes back under every team
+	for _, d := range slices.Concat(lists...) {
+		known[draftKey(d.ChannelId, d.RootId)] = d
+	}
 	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	// What changed since the question is newer than the answer.
+	for key, move := range s.hub.draftMoves {
+		if move <= start {
+			continue
+		}
+		delete(known, key)
+		if d := s.hub.drafts[key]; d != nil {
+			known[key] = d
+		}
+	}
+	if failed.Load() {
+		for key, d := range s.hub.drafts {
+			if known[key] == nil {
+				known[key] = d
+			}
+		}
+	}
 	s.hub.drafts = known
-	s.hub.mu.Unlock()
-	return out, nil
+	return !failed.Load()
 }
 
 func (s *Server) putDraft(r *http.Request) (any, error) {
@@ -207,21 +239,17 @@ func (s *Server) putDraft(r *http.Request) (any, error) {
 	if old != nil {
 		next.FileIds, next.Priority, next.Props = old.FileIds, old.Priority, old.Props
 	}
+	save := func() error { _, err := s.client.SaveDraft(r.Context(), next); return err }
 	if strings.TrimSpace(in.Message) == "" && len(next.FileIds) == 0 {
-		if err := s.client.DeleteDraft(r.Context(), s.hub.self().Id, in.ChannelID, in.RootID); err != nil {
-			return nil, err
-		}
 		next = nil
-	} else if _, err := s.client.SaveDraft(r.Context(), next); err != nil {
+		save = func() error { return s.client.DeleteDraft(r.Context(), s.hub.self().Id, in.ChannelID, in.RootID) }
+	}
+	// Noted on both sides of the saving: a list read in between may lack it.
+	s.hub.keepDraft(key, next)
+	if err := save(); err != nil {
 		return nil, err
 	}
-	s.hub.mu.Lock()
-	defer s.hub.mu.Unlock()
-	if next == nil {
-		delete(s.hub.drafts, key)
-	} else {
-		s.hub.drafts[key] = next
-	}
+	s.hub.keepDraft(key, next)
 	return nil, nil
 }
 

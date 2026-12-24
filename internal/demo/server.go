@@ -787,6 +787,11 @@ func (s *Server) addFile(name string, data []byte) string {
 	return info.Id
 }
 
+const (
+	pingEvery = 25 * time.Second
+	pingWait  = 5 * time.Second
+)
+
 var upgrader = websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 
 func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
@@ -804,6 +809,21 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 		delete(s.sockets, c)
 		s.mu.Unlock()
 		_ = conn.Close()
+	}()
+	// A client that hears no ping for a minute takes the connection for dead.
+	gone := make(chan struct{})
+	defer close(gone)
+	go func() {
+		beat := time.NewTicker(pingEvery)
+		defer beat.Stop()
+		for {
+			select {
+			case <-gone:
+				return
+			case <-beat.C:
+				_ = conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(pingWait))
+			}
+		}
 	}()
 	for {
 		if _, _, err := conn.ReadMessage(); err != nil {

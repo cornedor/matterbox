@@ -166,7 +166,7 @@ const handlers = {
       l.changed();
     }
   },
-  drafts: list => store.adoptDrafts(list),
+  drafts: list => list.forEach(takeDraft), // late, or not of every team: it says nothing about the others
   draft: d => { d.fresh = store.setDraft(d.channel_id, d.root_id, d.message); },
   index: d => { store.indexing = d.done || d.error ? null : d; },
 };

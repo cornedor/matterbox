@@ -8,7 +8,7 @@ const byTime = (a, b) => a.create_at - b.create_at || (a.id < b.id ? -1 : 1);
 
 export class PostList {
   constructor(id, rootId = '') {
-    Object.assign(this, { id, rootId, posts: [], moreBefore: true, moreAfter: false, lastViewed: 0, loaded: false, stale: false, away: new Set(), following: false, followKnown: false, asked: 0, shown: 0, arrived: null });
+    Object.assign(this, { id, rootId, posts: [], moreBefore: true, moreAfter: false, lastViewed: 0, loaded: false, stale: false, away: new Set(), following: false, followKnown: false, asked: 0, shown: 0, trims: 0, arrived: null });
     this.watched = null;
     this.members = id.startsWith('combined:') ? null : [id];
     this.loading = null;
@@ -92,11 +92,11 @@ export class PostList {
     if (!this.loading) this.loading = fn().finally(() => { this.loading = null; });
     return this.loading;
   }
-  // page is what comes before or after the list; null when the list was replaced meanwhile.
+  // page is what comes before or after the list; null when the list was replaced or trimmed meanwhile, for it doesn't join on.
   async page(side, isOldest) {
-    const shown = this.shown, real = this.posts.filter(p => !p.pending && p.kind !== 'ephemeral'), edge = (real[isOldest ? 0 : real.length - 1] || this.posts[0]).create_at + (isOldest ? 1 : -1);
+    const shown = this.shown, trims = this.trims, real = this.posts.filter(p => !p.pending && p.kind !== 'ephemeral'), edge = (real[isOldest ? 0 : real.length - 1] || this.posts[0]).create_at + (isOldest ? 1 : -1);
     const page = await api.get(this.path(side + '=' + encodeURIComponent(this.anchor(isOldest)) + (this.combined ? '&at=' + edge : '')));
-    return shown === this.shown ? page : null;
+    return shown === this.shown && trims === this.trims ? page : null;
   }
   older() {
     if (!this.moreBefore || !this.loaded || !this.posts.length) return Promise.resolve(false);
@@ -139,7 +139,7 @@ export class PostList {
     this.merge([p]);
   }
   // trim lets go of what was scrolled back to; it comes from the server again.
-  trim() { if (!this.rootId && !this.moreAfter && this.posts.length > KEEP) { this.posts = this.posts.slice(-TRIM_TO); this.moreBefore = true; } }
+  trim() { if (!this.rootId && !this.moreAfter && this.posts.length > KEEP) { this.posts = this.posts.slice(-TRIM_TO); this.moreBefore = true; this.trims++; } }
   countReply(p) {
     const root = this.find(p.root_id);
     if (root && !this.find(p.id) && !p.pending) this.swap({ ...root, replies: (root.replies || 0) + 1 });

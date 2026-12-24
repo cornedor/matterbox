@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -125,6 +126,7 @@ func TestSearchOperators(t *testing.T) {
 	for q, want := range map[string]int{
 		"zebra": 2, `"zebra crossing"`: 1, "zebra -painted": 1, "zebra from:" + name: 2, "zebra from:me -painted": 1, "zebra from:mira": 0,
 		"zebra on:" + today: 2, "zebra before:" + today: 0, "zebra after:yesterday": 2, "zebra after:2020-01-01 before:2099-01-01 in:builds": 2,
+		"zebra & 🎉": 2, "& !": 0, "-painted": 0, `"zebra from:mira"`: 0, `zebra -"crossing is"`: 1,
 	} {
 		if got := call[searchView](c, "GET", "/search?q="+url.QueryEscape(q), nil); len(got.Hits) != want {
 			t.Errorf("%s: %d hits, want %d (%s)", q, len(got.Hits), want, got.Note)
@@ -134,6 +136,11 @@ func TestSearchOperators(t *testing.T) {
 	mine := call[searchView](c, "GET", "/search?q="+url.QueryEscape("from:me in:builds"), nil)
 	if len(mine.Hits) < 2 || mine.Hits[0].Post.Text != "crossing the zebra" {
 		t.Errorf("from: alone: %+v", mine.Hits)
+	}
+	for _, h := range call[searchView](c, "GET", "/search?q="+url.QueryEscape("from:me -painted in:builds"), nil).Hits {
+		if strings.Contains(h.Post.Text, "painted") {
+			t.Errorf("-painted finds %q", h.Post.Text)
+		}
 	}
 	for q, want := range map[string]string{"zebra from:nobody-here": "nobody-here", "zebra on:someday": "someday"} {
 		if got := call[searchView](c, "GET", "/search?q="+url.QueryEscape(q), nil); !strings.Contains(got.Note, want) {
@@ -160,7 +167,6 @@ func TestCacheDoesNotWait(t *testing.T) {
 		return false
 	})
 	defer close(release)
-	wait := c.events()
 	start := time.Now()
 	page := call[pageView](c, "GET", "/channels/"+builds+"/posts?cached=1", nil)
 	if len(page.Posts) == 0 {
@@ -178,8 +184,101 @@ func TestCacheDoesNotWait(t *testing.T) {
 	if s.Drafts != nil {
 		t.Errorf("drafts that are not known: %v", s.Drafts)
 	}
-	b.on(func(http.ResponseWriter, *http.Request) bool { return false })
-	_ = wait
+}
+
+// A list of drafts that comes late says nothing about what was typed meanwhile.
+func TestLateDrafts(t *testing.T) {
+	b := &between{t: t}
+	c := newClientVia(t, b.via)
+	builds, team := c.channel("Builds").ID, c.srv.hub.teams[0].Id
+	b.direct("POST", "/drafts", `{"channel_id":"`+builds+`","message":"old text"}`)
+	release := make(chan struct{})
+	b.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/teams/"+team+"/drafts") {
+			return false
+		}
+		old := b.direct("GET", "/users/me/teams/"+team+"/drafts", "")
+		<-release
+		_, _ = w.Write(old)
+		return true
+	})
+	wait := c.events()
+	if s := call[sessionView](c, "GET", "/session", nil); s.Drafts != nil {
+		t.Errorf("drafts that are not known: %v", s.Drafts)
+	}
+	off := c.channel("Off-topic").ID
+	c.request("PUT", "/drafts", map[string]string{"channel_id": builds, "message": "new text"})
+	c.request("PUT", "/drafts", map[string]string{"channel_id": off, "message": "typed meanwhile"})
+	close(release)
+	var list []draftView
+	if err := json.Unmarshal(wait("drafts"), &list); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, d := range list {
+		got[d.ChannelID] = d.Message
+	}
+	if got[builds] != "new text" || got[off] != "typed meanwhile" {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestDraftsOfTheOtherTeams(t *testing.T) {
+	b := &between{t: t}
+	c := newClientVia(t, b.via)
+	b.on(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/teams/"+c.srv.hub.teams[1].Id+"/drafts") {
+			return false
+		}
+		http.Error(w, `{"message":"no"}`, http.StatusForbidden)
+		return true
+	})
+	wait := c.events()
+	if s := call[sessionView](c, "GET", "/session", nil); s.Drafts != nil {
+		t.Errorf("part of the drafts passes for all: %v", s.Drafts)
+	}
+	var list []draftView
+	if err := json.Unmarshal(wait("drafts"), &list); err != nil || len(list) == 0 {
+		t.Errorf("%v %v", err, list)
+	}
+}
+
+// Who asked first may leave: the others still get the picture.
+func TestSharedDownloadGoesOn(t *testing.T) {
+	b := &between{t: t}
+	c := newClientVia(t, b.via)
+	asked, release := make(chan struct{}, 9), make(chan struct{})
+	b.on(func(_ http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/image") {
+			asked <- struct{}{}
+			<-release
+		}
+		return false
+	})
+	path := "/avatar/" + c.srv.hub.self().Id
+	ctx, leave := context.WithCancel(t.Context())
+	req, err := http.NewRequestWithContext(ctx, "GET", c.base+"/api"+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-asked
+	code := make(chan int)
+	go func() { n, _ := c.request("GET", path, nil); code <- n }()
+	time.Sleep(50 * time.Millisecond)
+	leave()
+	<-gone
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	if n := <-code; n != http.StatusOK {
+		t.Errorf("the second got %d", n)
+	}
 }
 
 var anyTag = regexp.MustCompile(`<[^>]*>`)
@@ -202,33 +301,72 @@ func TestSlowCodeIsNotColoured(t *testing.T) {
 }
 
 // Nobody says afterwards which messages were deleted while there was no
-// connection.
+// connection. What is written to the cache before the channel is opened again
+// must not hide them.
 func TestDeletedWhileAway(t *testing.T) {
-	b := &between{t: t}
-	var isDown atomic.Bool
-	isDown.Store(true)
-	b.on(func(w http.ResponseWriter, r *http.Request) bool {
-		if !isDown.Load() || !strings.HasSuffix(r.URL.Path, "/websocket") {
-			return false
-		}
-		w.WriteHeader(http.StatusServiceUnavailable)
-		return true
-	})
-	c := newClientVia(t, b.via)
-	builds := c.channel("Builds").ID
-	gone := c.posts(builds)[1]
-	b.direct("DELETE", "/posts/"+gone.ID, "")
-	isDown.Store(false)
-	c.waitConnected()
-	inCache := func() bool {
-		page := call[pageView](c, "GET", "/channels/"+builds+"/posts?cached=1", nil)
-		return slices.ContainsFunc(page.Posts, func(p postView) bool { return p.ID == gone.ID })
+	for name, first := range map[string]func(c *client, b *between, channel string, kept postView){
+		"channel": func(*client, *between, string, postView) {},
+		"thread": func(c *client, b *between, channel string, kept postView) {
+			b.direct("POST", "/posts", `{"channel_id":"`+channel+`","root_id":"`+kept.ID+`","message":"newer"}`)
+			call[threadView](c, "GET", "/posts/"+kept.ID+"/thread", nil)
+		},
+		"refused": func(c *client, b *between, channel string, _ postView) {
+			b.direct("POST", "/posts", `{"channel_id":"`+channel+`","message":"newer"}`)
+			asked := make(chan struct{}, 1)
+			b.on(func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Query().Get("since") == "" {
+					return false
+				}
+				w.WriteHeader(http.StatusForbidden)
+				asked <- struct{}{}
+				return true
+			})
+			c.posts(channel)
+			<-asked
+			eventually(c.t, "the sweep may be done again", func() bool {
+				c.srv.hub.mu.RLock()
+				defer c.srv.hub.mu.RUnlock()
+				return !c.srv.hub.swept[channel]
+			})
+			b.on(func(http.ResponseWriter, *http.Request) bool { return false })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &between{t: t}
+			var isDown atomic.Bool
+			isDown.Store(true)
+			b.on(func(w http.ResponseWriter, r *http.Request) bool {
+				if !isDown.Load() || !strings.HasSuffix(r.URL.Path, "/websocket") {
+					return false
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return true
+			})
+			c := newClientVia(t, b.via)
+			id := c.channel("Off-topic").ID
+			gone := call[postView](c, "POST", "/channels/"+id+"/posts", map[string]string{"message": "to be deleted"})
+			kept := call[postView](c, "POST", "/channels/"+id+"/posts", map[string]string{"message": "stays"})
+			c.posts(id)
+			eventually(t, "the first sweep is over", func() bool {
+				c.srv.hub.mu.RLock()
+				defer c.srv.hub.mu.RUnlock()
+				return c.srv.hub.since[id] > 0
+			})
+			b.direct("DELETE", "/posts/"+gone.ID, "")
+			isDown.Store(false)
+			c.waitConnected()
+			inCache := func() bool {
+				page := call[pageView](c, "GET", "/channels/"+id+"/posts?cached=1", nil)
+				return slices.ContainsFunc(page.Posts, func(p postView) bool { return p.ID == gone.ID })
+			}
+			if !inCache() {
+				t.Fatal("it is not in the cache to begin with")
+			}
+			first(c, b, id, kept)
+			c.posts(id)
+			eventually(t, "the deleted message left the cache", func() bool { return !inCache() })
+		})
 	}
-	if !inCache() {
-		t.Fatal("it is not in the cache to begin with")
-	}
-	c.posts(builds)
-	eventually(t, "the deleted message left the cache", func() bool { return !inCache() })
 }
 
 func TestMarkAllReadGoesOn(t *testing.T) {

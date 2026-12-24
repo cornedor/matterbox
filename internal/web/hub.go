@@ -52,10 +52,17 @@ type hub struct {
 	// unknown are ids the server has no user for, so that they are asked once.
 	unknown map[string]bool
 	// swept are the channels whose deletions were caught up with since the
-	// connection was made.
+	// connection was made, since the moment from which they have to be: the newest
+	// change in the cache before this server wrote there, then that of the last
+	// time.
 	swept map[string]bool
+	since map[string]int64
 	// drafts are those the server has, whole: the page knows only their text.
 	drafts map[string]*model.Draft
+	// draftMoves numbers the changes of drafts, so that a list that was asked for
+	// before one doesn't undo it.
+	draftMoves map[string]int
+	draftMove  int
 	// authors are the people whose messages the browsers show, the latest last.
 	authors   []string
 	ws        *model.WebSocketClient
@@ -92,7 +99,8 @@ func newHub(s *Server) *hub {
 	return &hub{
 		s: s, out: newBroadcaster(), channels: map[string]*model.Channel{}, members: map[string]*model.ChannelMember{},
 		unread: map[string]int{}, mentions: map[string]int{}, people: map[string]person{}, saved: map[string]bool{},
-		unknown: map[string]bool{}, swept: map[string]bool{}, drafts: map[string]*model.Draft{},
+		unknown: map[string]bool{}, swept: map[string]bool{}, since: map[string]int64{},
+		drafts: map[string]*model.Draft{}, draftMoves: map[string]int{},
 		reload:   make(chan struct{}, 1),
 		combined: newCombined(s.now().cfg.CombinedChannels), localTeams: newLocalTeams(s.now().cfg.LocalTeams),
 		groupNames: ui.GroupNames(),

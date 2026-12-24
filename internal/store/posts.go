@@ -171,7 +171,7 @@ func (s *Store) SearchSpec(spec SearchSpec, limit, offset, contextN int) (hits [
 // Latest returns the newest messages the filters of spec leave, for a search
 // that has no words: everything from one person, or of one day.
 func (s *Store) Latest(spec SearchSpec, limit, contextN int) ([]SearchHit, error) {
-	f := searchFilter{channelIDs: spec.ChannelIDs, authorIDs: spec.AuthorIDs, after: spec.After, before: spec.Before}
+	f := searchFilter{channelIDs: spec.ChannelIDs, authorIDs: spec.AuthorIDs, after: spec.After, before: spec.Before, noneOf: orGroup(spec.NoneOf)}
 	if s == nil || limit <= 0 || f.scopedOut() {
 		return nil, nil
 	}
@@ -219,6 +219,7 @@ type searchFilter struct {
 	authorIDs  []string
 	after      int64
 	before     int64
+	noneOf     string // an FTS5 expression no post may match
 }
 
 // scopedOut reports a filter that can match nothing without touching SQLite:
@@ -243,6 +244,10 @@ func (f searchFilter) where(b *strings.Builder, args []any) []any {
 		for _, id := range f.authorIDs {
 			args = append(args, id)
 		}
+	}
+	if f.noneOf != "" {
+		b.WriteString("\n  AND p.rowid NOT IN (SELECT rowid FROM posts_fts WHERE posts_fts MATCH ?)")
+		args = append(args, f.noneOf)
 	}
 	if f.after > 0 {
 		b.WriteString("\n  AND p.create_at >= ?")

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // SearchWords is the text of a search taken apart: what must and must not be in
@@ -27,6 +28,18 @@ var (
 // SplitSearch reads the text of a SearchQuery. Dates are days in now's zone.
 func SplitSearch(text string, now time.Time) SearchWords {
 	var w SearchWords
+	// The phrases first: what is between quotes is words, not a filter.
+	text = phraseRe.ReplaceAllStringFunc(text, func(m string) string {
+		p := phraseRe.FindStringSubmatch(m)
+		switch {
+		case !hasWord(p[3]):
+		case p[2] == "-":
+			w.Not = append(w.Not, p[3])
+		default:
+			w.Phrases = append(w.Phrases, p[3])
+		}
+		return " "
+	})
 	text = filterRe.ReplaceAllStringFunc(text, func(m string) string {
 		key, val, _ := strings.Cut(strings.TrimSpace(m), ":")
 		val = strings.Trim(val, `"`)
@@ -52,16 +65,10 @@ func SplitSearch(text string, now time.Time) SearchWords {
 		}
 		return " "
 	})
-	text = phraseRe.ReplaceAllStringFunc(text, func(m string) string {
-		p := phraseRe.FindStringSubmatch(m)
-		if p[2] == "-" {
-			w.Not = append(w.Not, p[3])
-		} else {
-			w.Phrases = append(w.Phrases, p[3])
-		}
-		return " "
-	})
 	for _, f := range strings.Fields(text) {
+		if !hasWord(f) {
+			continue
+		}
 		if rest, ok := strings.CutPrefix(f, "-"); ok && rest != "" && !strings.HasPrefix(rest, "-") {
 			w.Not = append(w.Not, rest)
 		} else {
@@ -69,6 +76,12 @@ func SplitSearch(text string, now time.Time) SearchWords {
 		}
 	}
 	return w
+}
+
+// hasWord tells whether the index has anything of s: it keeps letters and digits,
+// and asking for a "&" or an emoji as well would leave nothing.
+func hasWord(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) })
 }
 
 func searchDay(s string, now time.Time) (time.Time, bool) {

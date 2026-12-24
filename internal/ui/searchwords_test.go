@@ -17,7 +17,10 @@ func TestSplitSearch(t *testing.T) {
 		"after:2026-03-01 before:today x": {Words: []string{"x"}, After: day(2), Before: day(10)},
 		"on:yesterday":                    {After: day(9), Before: day(10)},
 		"before:tomorrowish x":            {Words: []string{"x"}, BadDate: "tomorrowish"},
-		"rm --force - well-known":         {Words: []string{"rm", "--force", "-", "well-known"}},
+		"rm --force - well-known":         {Words: []string{"rm", "--force", "well-known"}},
+		`zebra & 🎉 -! "?!" -"--"`:         {Words: []string{"zebra"}},
+		`"a from:bob b" "c d" from:mira`:  {Phrases: []string{"a from:bob b", "c d"}, From: []string{"mira"}},
+		`from:"mira" -"x y"`:              {From: []string{"mira"}, Not: []string{"x y"}},
 		`half "open`:                      {Words: []string{"half", `"open`}},
 	} {
 		if got := SplitSearch(in, now); !reflect.DeepEqual(got, want) {

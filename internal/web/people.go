@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -146,7 +147,7 @@ func (s *Server) putCustomStatus(r *http.Request) (any, error) {
 // the URL, so it may keep it.
 func (s *Server) serveAvatar(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	b, err := s.files.get("avatar:"+id+":"+r.URL.Query().Get("v"), func() ([]byte, error) { return s.client.ProfileImage(r.Context(), id) })
+	b, err := s.files.get(r.Context(), "avatar:"+id+":"+r.URL.Query().Get("v"), func(ctx context.Context) ([]byte, error) { return s.client.ProfileImage(ctx, id) })
 	if err != nil {
 		s.refuse(w, r, err)
 		return

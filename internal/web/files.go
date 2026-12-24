@@ -169,17 +169,12 @@ func (s *Server) passFile(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func (s *Server) fileBytes(r *http.Request, id string) ([]byte, error) {
-	return s.files.get("file:"+id, func() ([]byte, error) {
-		// Others may be waiting for it, so it goes on when this browser leaves.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), fileTimeout)
-		defer cancel()
-		return s.client.DownloadFile(ctx, id)
-	})
+	return s.files.get(r.Context(), "file:"+id, func(ctx context.Context) ([]byte, error) { return s.client.DownloadFile(ctx, id) })
 }
 
 func (s *Server) servePreview(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	b, err := s.files.get("preview:"+id, func() ([]byte, error) { return s.client.DownloadFilePreview(r.Context(), id) })
+	b, err := s.files.get(r.Context(), "preview:"+id, func(ctx context.Context) ([]byte, error) { return s.client.DownloadFilePreview(ctx, id) })
 	if err != nil {
 		s.refuse(w, r, err)
 		return
@@ -245,15 +240,15 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serveEmoji(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	b, err := s.files.get("emoji:"+name, func() ([]byte, error) {
-		found, err := s.client.CustomEmojisByNames(r.Context(), []string{name})
+	b, err := s.files.get(r.Context(), "emoji:"+name, func(ctx context.Context) ([]byte, error) {
+		found, err := s.client.CustomEmojisByNames(ctx, []string{name})
 		if err != nil {
 			return nil, err
 		}
 		if len(found) == 0 {
 			return nil, notFound("no emoji :" + name + ":")
 		}
-		return s.client.CustomEmojiImage(r.Context(), found[0].Id)
+		return s.client.CustomEmojiImage(ctx, found[0].Id)
 	})
 	if err != nil {
 		s.refuse(w, r, err)
@@ -300,7 +295,7 @@ func newFileCache() *fileCache {
 	return &fileCache{order: list.New(), byKey: map[string]*list.Element{}}
 }
 
-func (c *fileCache) get(key string, load func() ([]byte, error)) ([]byte, error) {
+func (c *fileCache) get(ctx context.Context, key string, load func(context.Context) ([]byte, error)) ([]byte, error) {
 	c.mu.Lock()
 	if el := c.byKey[key]; el != nil {
 		c.order.MoveToFront(el)
@@ -308,7 +303,12 @@ func (c *fileCache) get(key string, load func() ([]byte, error)) ([]byte, error)
 		return el.Value.(*cachedFile).data, nil
 	}
 	c.mu.Unlock()
-	got, err, _ := c.loading.Do(key, func() (any, error) { return load() })
+	got, err, _ := c.loading.Do(key, func() (any, error) {
+		// Others may be waiting for it, so it goes on when this browser leaves.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fileTimeout)
+		defer cancel()
+		return load(ctx)
+	})
 	data, _ := got.([]byte)
 	if err != nil || len(data) > maxCached {
 		return data, err

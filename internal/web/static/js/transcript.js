@@ -111,7 +111,7 @@ export class Transcript {
     if (n <= side * 3) return [0, n];
     const find = id => (id ? entries.findIndex(e => e.p.id === id || (!!e.fold && e.fold.some(p => p.id === id))) : -1);
     const first = old ? find(old.first) : -1, last = old ? find(old.last) : -1;
-    if (!at) return [first >= 0 && n - first <= side * 3 ? first : n - side, n];
+    if (!at) return [first >= 0 && n - first >= side && n - first <= side * 3 ? first : n - side, n]; // fewer is what the brief start left
     const i = find(at);
     if (i < 0) return [n - side, n];
     const isInside = first >= 0 && last >= first && last - first < side * 3 && (first === 0 || i - first > side / 2) && (last === n - 1 || last - i > side / 2);
@@ -125,6 +125,8 @@ export class Transcript {
   render() {
     if (this.gone) return;
     const aim = this.wanted && this.list.find(this.wanted) ? this.wanted : '', keep = this.stuck || aim ? null : this.held || this.anchor(), items = [], entries = this.entries(), used = new Set(), fresh = [];
+    if (keep) this.near(keep, entries);
+    if (this.failed && this.failed.shown !== this.list.shown) this.failed = null; // the list came anew since
     const [from, to] = this.window(entries, aim || (keep && keep.id));
     let before = from ? entries[from - 1] : null;
     this.held = null;
@@ -150,6 +152,12 @@ export class Transcript {
     if (this.isBrief && entries.length) this.fill();
     this.onScroll(true);
   }
+  // near takes the row next in time for a kept one that is gone: a reply that went with its message.
+  near(keep, entries) {
+    const old = this.at(keep.id), away = e => Math.abs(e.p.create_at - old.p.create_at);
+    if (!old || !entries.length || this.list.find(keep.id)) return;
+    keep.id = entries.reduce((a, b) => (away(b) < away(a) ? b : a)).p.id;
+  }
   // fill ends the brief start: at once when the screen has room left, else when the first rows are painted.
   fill() {
     const isFull = !this.above || this.inner.offsetHeight > this.el.clientHeight;
@@ -160,7 +168,7 @@ export class Transcript {
     requestAnimationFrame(() => setTimeout(() => { if (this.isBrief && !this.gone) rest(); }));
   }
   // fail says at that end that loading did not work, with a way to try again; until then it is not tried by itself.
-  fail(side, text, again) { this.failed = { side, text, again: () => { this.failed = null; this.render(); again(); } }; this.paint(); }
+  fail(side, text, again) { this.failed = { side, text, shown: this.list.shown, again: () => { this.failed = null; this.render(); again(); } }; this.paint(); }
   failedLine() { return h('div.tr-line.failed', h('span', this.failed.text, ' ', h('button.btn', { type: 'button', onclick: this.failed.again }, 'Try again'))); }
   // open loads the list. What is here already stays on screen while it is tried again.
   open() {
