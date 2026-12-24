@@ -16,7 +16,8 @@ export const FILE_ICONS = { image: 'image', video: 'film', audio: 'music', pdf: 
 const VIEWED = new Set(['image', 'video', 'audio', 'pdf', 'text', 'model']);
 const MAX_TEXT = 1000000, MAX_ROWS = 2000, ZOOMS = [1, 1.5, 2, 3, 4, 6];
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3], JUMP = 5, FRAME = 1 / 30;
-const url = f => '/api/files/' + f.id;
+// Mattermost's file, or one with its own url.
+const url = f => f.url || '/api/files/' + f.id;
 // A phone shows a PDF better in a tab of its own; some browsers have no viewer at all.
 const hasPDF = () => navigator.pdfViewerEnabled !== false && !matchMedia('(pointer: coarse)').matches;
 export const canView = f => VIEWED.has(f.kind) && (f.kind !== 'pdf' || hasPDF());
@@ -79,7 +80,7 @@ export function openFile(f, all = [f], { channel = '', time = 0, isPaused = fals
   draw();
   root.focus();
 }
-const about = f => bytes(f.size) + (f.width ? ' · ' + f.width + '×' + f.height : '');
+const about = f => f.size == null ? '' : bytes(f.size) + (f.width ? ' · ' + f.width + '×' + f.height : '');
 const fileLinks = f => [
   h('a.btn.ghost.sq', { href: url(f), target: '_blank', rel: 'noopener', title: 'Open the original' }, icon('external-link')),
   h('a.btn.ghost.sq', { href: url(f) + '?download=1', download: f.name, title: 'Download' }, icon('download')),

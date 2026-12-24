@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/cornedor/adf"
+	"github.com/cornedor/adf/media"
 )
 
 // errNotConfigured is returned by every call when the client lacks a base URL
@@ -37,7 +38,7 @@ const requestTimeout = 20 * time.Second
 // issueFields is the field list requested from the API. Keeping it explicit
 // (rather than the default "*all") keeps the response small and the JSON we
 // have to decode predictable.
-const issueFields = "summary,status,assignee,reporter,issuetype,priority,labels,updated,description,comment"
+const issueFields = "summary,status,assignee,reporter,issuetype,priority,labels,updated,description,comment,attachment"
 
 // Config is the subset of the user config this package needs. BaseURL is the
 // instance root (https://your-instance.atlassian.net); Email + APIToken are the
@@ -73,6 +74,8 @@ type Client struct {
 	// resolved. See Priorities / Myself.
 	priorities []Option
 	myself     *User
+
+	mediaIDs media.IDs
 }
 
 // New builds a Client from cfg. The returned client is always non-nil; call
@@ -140,6 +143,8 @@ type Issue struct {
 	Comments     []Comment
 	CommentTotal int
 
+	Attachments []Attachment
+
 	// IDs of the current selection, so the field pickers can mark the active
 	// row. Display-only fields (Status, Reporter) don't need one here: status
 	// changes go through Transitions, not by id.
@@ -194,6 +199,7 @@ type apiIssue struct {
 			Comments []apiComment `json:"comments"`
 			Total    int          `json:"total"`
 		} `json:"comment"`
+		Attachments []Attachment `json:"attachment"`
 	} `json:"fields"`
 }
 
@@ -361,6 +367,7 @@ func (c *Client) toIssue(a apiIssue) *Issue {
 		Description:    adf.ToPlainMarkdown(a.Fields.Description),
 		DescriptionDoc: a.Fields.Description,
 		Assignee:       "Unassigned",
+		Attachments:    a.Fields.Attachments,
 	}
 	if a.Fields.Status != nil {
 		iss.Status = a.Fields.Status.Name

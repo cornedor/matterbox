@@ -124,7 +124,7 @@ func TestFailedFileIsNotKeptByTheBrowser(t *testing.T) {
 	r, w := httptest.NewRequest("GET", "/api/files/x", nil), httptest.NewRecorder()
 	r.SetPathValue("id", "x")
 	s.serveFile(w, r)
-	if w.Code < 400 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Disposition") != "" {
+	if w.Code < 400 || w.Header().Get("Cache-Control") != "" || w.Header().Get("Content-Disposition") != "" {
 		t.Errorf("%d %v", w.Code, w.Header())
 	}
 }

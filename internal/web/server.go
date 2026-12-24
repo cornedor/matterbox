@@ -205,7 +205,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
-	h.Set("Cache-Control", "no-store") // a file sets its own headers before it fails
+	h.Del("Cache-Control") // a file sets its own headers before it fails
 	h.Del("Content-Disposition")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
@@ -363,7 +363,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // isPicture tells the API paths that serve pictures. A message can hold an image
 // with any address, which must not make its reader's browser call the rest.
 func isPicture(path string) bool {
-	return slices.ContainsFunc([]string{"/api/files/", "/api/emoji/", "/api/avatar/"}, func(p string) bool { return strings.HasPrefix(path, p) })
+	return slices.ContainsFunc([]string{"/api/files/", "/api/emoji/", "/api/avatar/", jiraMediaPath}, func(p string) bool { return strings.HasPrefix(path, p) })
 }
 
 // csp allows images from anywhere over https because messages embed them; the

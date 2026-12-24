@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,29 @@ type issue struct {
 	summary, kind, status, priority, assignee, body string
 	points                                          *float64
 	comments                                        []map[string]any
+	files                                           []attachment // shown below body
+}
+
+// attachment is a file of an issue: Jira's API knows it by id, its documents by
+// media.
+type attachment struct {
+	id, media, name string
+	data            []byte
+}
+
+// description is the document of body and the files.
+func (is *issue) description() map[string]any {
+	doc := document(is.body)
+	for _, f := range is.files {
+		box := "mediaGroup"
+		if strings.HasPrefix(http.DetectContentType(f.data), "image/") {
+			box = "mediaSingle"
+		}
+		doc["content"] = append(doc["content"].([]any), map[string]any{"type": box, "content": []any{
+			map[string]any{"type": "media", "attrs": map[string]any{"type": "file", "id": f.media, "collection": "", "alt": f.name}},
+		}})
+	}
+	return doc
 }
 
 var (
@@ -93,6 +117,10 @@ func (s *Server) jiraRoutes(mux *http.ServeMux) {
 			}
 			return map[string]string{"accountId": id, "displayName": jiraUsers[id]}
 		}
+		attachments := []map[string]string{}
+		for _, f := range is.files {
+			attachments = append(attachments, map[string]string{"id": f.id, "filename": f.name})
+		}
 		var priority map[string]string
 		for _, p := range jiraPriorities {
 			if p["name"] == is.priority {
@@ -100,11 +128,35 @@ func (s *Server) jiraRoutes(mux *http.ServeMux) {
 			}
 		}
 		return map[string]any{"key": r.PathValue("key"), "fields": map[string]any{
-			"summary": is.summary, "description": document(is.body), "labels": []string{"planner"}, "updated": "2026-05-12T09:30:00.000+0200",
+			"summary": is.summary, "description": is.description(), "labels": []string{"planner"}, "updated": "2026-05-12T09:30:00.000+0200",
 			"status": map[string]string{"id": "1", "name": is.status}, "priority": priority, "issuetype": map[string]string{"name": is.kind},
 			"assignee": account(is.assignee), "reporter": account("u-mira"), "customfield_1": is.points,
-			"comment": map[string]any{"comments": is.comments, "total": len(is.comments)},
+			"comment":    map[string]any{"comments": is.comments, "total": len(is.comments)},
+			"attachment": attachments,
 		}}, nil
+	})
+	// The content of an attachment is on another service, whose address names the
+	// file as the documents do.
+	fileOf := func(w http.ResponseWriter, match func(attachment) bool) (attachment, bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, issue := range s.issues {
+			if i := slices.IndexFunc(issue.files, match); i >= 0 {
+				return issue.files[i], true
+			}
+		}
+		writeJSON(w, nil, errMissing)
+		return attachment{}, false
+	}
+	mux.HandleFunc("GET"+api+"/attachment/content/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if f, ok := fileOf(w, func(f attachment) bool { return f.id == r.PathValue("id") }); ok {
+			http.Redirect(w, r, "/file/"+f.media+"/binary", http.StatusSeeOther)
+		}
+	})
+	mux.HandleFunc("GET /file/{media}/binary", func(w http.ResponseWriter, r *http.Request) {
+		if f, ok := fileOf(w, func(f attachment) bool { return f.media == r.PathValue("media") }); ok {
+			_, _ = w.Write(f.data)
+		}
 	})
 	on("GET /transitions", func(*http.Request, *issue) (any, error) {
 		out := []map[string]any{}
