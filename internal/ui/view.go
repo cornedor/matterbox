@@ -22,6 +22,8 @@ import (
 	"matterbox/internal/safeterm"
 )
 
+// channelsWidth is the sidebar's width while it is shown. Layout and hit-testing
+// want sidebarWidth, which accounts for it being hidden.
 const channelsWidth = 26
 
 // maxInputHeight bounds how many rows the input textarea is allowed to
@@ -159,7 +161,7 @@ func (m *Model) layoutPanes() {
 	if bodyH < 5 {
 		bodyH = 5
 	}
-	rightW := m.width - channelsWidth - 2
+	rightW := m.width - m.sidebarWidth() - 2
 	if rightW < 10 {
 		rightW = 10
 	}
@@ -315,7 +317,7 @@ func (m *Model) resizeInput() {
 		// Input lives under the thread pane when it's open. Mirror the
 		// thread-width split used in resizeMessagesViewport so the
 		// textarea spans the same inner width as the chip strip above it.
-		rightW := m.width - channelsWidth - 2
+		rightW := m.width - m.sidebarWidth() - 2
 		if rightW < 10 {
 			rightW = 10
 		}
@@ -329,7 +331,7 @@ func (m *Model) resizeInput() {
 	if m.refOpen || m.infoOpen {
 		// The composer stays under the (now narrower) messages pane; match its
 		// width to the right-slot split so the input doesn't overhang the pane above.
-		rightW := m.width - channelsWidth - 2
+		rightW := m.width - m.sidebarWidth() - 2
 		if rightW < 10 {
 			rightW = 10
 		}
@@ -340,7 +342,7 @@ func (m *Model) resizeInput() {
 		m.input.SetWidth(w)
 		return
 	}
-	w := m.width - channelsWidth - 4
+	w := m.width - m.sidebarWidth() - 4
 	if w < 10 {
 		w = 10
 	}
@@ -1745,11 +1747,14 @@ func (m *Model) renderViewContent() string {
 		body = m.renderSQLPane(bodyH, m.width)
 		pane(0, m.width)
 	} else {
-		channelsPane := m.renderChannelsPane(bodyH)
-		// One column, not two: the sidebar draws a left border only, and the
-		// divider it used to draw belongs to the messages pane below.
-		joins = append(joins, 0)
-		rightW := m.width - channelsWidth
+		var panes []string
+		if !m.sidebarHidden {
+			panes = append(panes, m.renderChannelsPane(bodyH))
+			// One column, not two: the sidebar draws a left border only, and the
+			// divider it used to draw belongs to the messages pane below.
+			joins = append(joins, 0)
+		}
+		rightW := m.width - m.sidebarWidth()
 		if rightW < 10 {
 			rightW = 10
 		}
@@ -1768,17 +1773,17 @@ func (m *Model) renderViewContent() string {
 			msgsW = rightW - infoW
 		}
 		messagesPane := m.renderMessagesPane(bodyH, msgsW)
-		pane(channelsWidth, msgsW)
-		panes := []string{channelsPane, messagesPane}
+		pane(m.sidebarWidth(), msgsW)
+		panes = append(panes, messagesPane)
 		if m.threadOpen {
 			panes = append(panes, m.renderThreadPane(bodyH, threadW))
-			pane(channelsWidth+msgsW, threadW)
+			pane(m.sidebarWidth()+msgsW, threadW)
 		} else if m.refOpen {
 			panes = append(panes, m.renderRefPane(bodyH, refW))
-			pane(channelsWidth+msgsW, refW)
+			pane(m.sidebarWidth()+msgsW, refW)
 		} else if m.infoOpen {
 			panes = append(panes, m.renderInfoPane(bodyH, infoW))
-			pane(channelsWidth+msgsW, infoW)
+			pane(m.sidebarWidth()+msgsW, infoW)
 		}
 		body = lipgloss.JoinHorizontal(lipgloss.Top, panes...)
 	}
@@ -2302,7 +2307,11 @@ func (m *Model) renderMessagesPane(height, width int) string {
 	// pass width-1 — JoinHorizontal with the 1-col right border brings
 	// the total back to `width`. The lower box keeps the left+bottom border;
 	// Height(lowerH) includes that bottom rule.
-	lower := lipgloss.NewStyle().Border(dividedBorder).UnsetBorderTop().UnsetBorderRight().
+	lowerBorder := dividedBorder
+	if m.sidebarHidden {
+		lowerBorder = border // no pane to the left to tee into
+	}
+	lower := lipgloss.NewStyle().Border(lowerBorder).UnsetBorderTop().UnsetBorderRight().
 		Width(width - 1).Height(lowerH).BorderForeground(borderColor).
 		Render(lipgloss.JoinVertical(lipgloss.Left, lowerParts...))
 

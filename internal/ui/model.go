@@ -424,6 +424,9 @@ type Model struct {
 	// sidebarUnreadOnly narrows the current team's visible channel list to only
 	// channels with unread activity. Toggled from the command palette.
 	sidebarUnreadOnly bool
+	// sidebarHidden drops the channel list from the layout, giving its columns
+	// to the messages pane (toggle_sidebar / the command palette).
+	sidebarHidden bool
 
 	// global channel switcher (ctrl+k). When switcherMode is true, the
 	// switcher owns every keystroke and an overlay popup is rendered in

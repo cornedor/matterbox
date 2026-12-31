@@ -37,7 +37,7 @@ var Contexts = []string{
 	"modal:history", "modal:summary", "modal:keys-sheet",
 	"modal:text-popup", "modal:image-preview", "modal:stl-view",
 	"modal:switcher",
-	"global:switcher-chord", "global:command-picker", "global:team-jump",
+	"global:switcher-chord", "global:command-picker", "global:team-jump", "global:toggle-sidebar",
 	"global:nav", "mode:filter", "focus:input",
 	"focus:search", "focus:sql", "global:reading",
 	"focus:messages", "focus:thread", "focus:ref",
@@ -118,7 +118,7 @@ var ActionIDs = []string{
 	"redo", "ref_approve", "ref_diff", "ref_jobs", "ref_merge", "refresh",
 	"reply_in_thread", "right", "search_all", "search_here",
 	"select_down", "select_left", "select_right", "select_up", "send",
-	"sheet_remove", "switcher", "team_next", "team_prev", "top", "undo", "up",
+	"sheet_remove", "switcher", "team_next", "team_prev", "toggle_sidebar", "top", "undo", "up",
 }
 
 // MouseTargets are the clickable regions of the UI (the hitZone enum in
@@ -144,7 +144,7 @@ var PaletteIDs = []string{
 	"copy_message_link", "copy_channel_link",
 	"debug_copy_message_id", "debug_copy_channel_id", "channel_mute",
 	"channel_unmute", "feed_hide_muted", "feed_show_muted", "feed_mark_all_read",
-	"sidebar_all_channels", "sidebar_unread_channels",
+	"sidebar_all_channels", "sidebar_toggle", "sidebar_unread_channels",
 	"mark_unread_post", "view_profile", "thread_follow", "thread_unfollow", "group_name",
 }
 

@@ -176,7 +176,7 @@ func (m *Model) armJumpZone(p jumpPill) {
 		m.vcache.jumpZone = rectZone{}
 		return
 	}
-	x0 := channelsWidth + 1 + p.col0
+	x0 := m.sidebarWidth() + 1 + p.col0
 	m.vcache.jumpZone = rectZone{
 		x0:     x0,
 		x1:     x0 + lipgloss.Width(p.text),

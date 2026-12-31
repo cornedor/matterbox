@@ -222,7 +222,7 @@ func (m Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 			return m.setSidePaneW(0)
 		}
 		m.paneDrag = true
-		m.paneDragOff = m.width - m.splitRightPane(m.width-channelsWidth) - msg.X
+		m.paneDragOff = m.width - m.splitRightPane(m.width-m.sidebarWidth()) - msg.X
 		return m, nil
 	case hitTab:
 		m.clearTextSel()
@@ -507,7 +507,7 @@ func (m *Model) hoverAt(x, y int) hoverState {
 	if m.vcache != nil && m.vcache.toastZone.contains(x, y) {
 		return hoverState{}
 	}
-	if x < channelsWidth && !m.onVirtualTab() {
+	if x < m.sidebarWidth() && !m.onVirtualTab() {
 		if h := m.hitChannel(y); h.zone == hitChannel {
 			return hoverState{zone: hitChannel, idx: h.idx}
 		}
@@ -823,12 +823,12 @@ func (m *Model) hitTest(x, y int) hit {
 	// mapper has no row (empty/short panel), still return the pane zone so a
 	// click focuses the panel rather than falling through.
 	if !m.threadOpen && (m.refOpen || m.infoOpen) {
-		rightW := m.width - channelsWidth
+		rightW := m.width - m.sidebarWidth()
 		if rightW < 10 {
 			rightW = 10
 		}
 		sideW := m.splitRightPane(rightW)
-		if x >= channelsWidth+(rightW-sideW) {
+		if x >= m.sidebarWidth()+(rightW-sideW) {
 			if m.refOpen {
 				if h := m.hitRefContent(x, y); h.zone != hitNone {
 					return h
@@ -859,10 +859,10 @@ func (m *Model) hitTest(x, y int) hit {
 	if m.vcache != nil && m.vcache.jumpZone.contains(x, y) {
 		return hit{zone: hitJumpBottom}
 	}
-	if x < channelsWidth {
+	if x < m.sidebarWidth() {
 		return m.hitChannel(y)
 	}
-	rightW := m.width - channelsWidth
+	rightW := m.width - m.sidebarWidth()
 	if rightW < 10 {
 		rightW = 10
 	}
@@ -870,7 +870,7 @@ func (m *Model) hitTest(x, y int) hit {
 	if m.threadOpen {
 		threadW := m.splitRightPane(rightW)
 		msgsW = rightW - threadW
-		if x >= channelsWidth+msgsW {
+		if x >= m.sidebarWidth()+msgsW {
 			tx0, top, w, h, yoff := m.threadGeom()
 			return m.hitViewportPost(x, y, top, tx0, w, h, yoff, focusThread, m.threadRowStarts, len(m.threadPosts))
 		}
@@ -886,7 +886,7 @@ func (m *Model) onPaneDivider(x int) bool {
 	if !m.threadOpen && !m.refOpen && !m.infoOpen {
 		return false
 	}
-	rightW := m.width - channelsWidth
+	rightW := m.width - m.sidebarWidth()
 	if rightW < 10 {
 		rightW = 10
 	}
@@ -901,7 +901,7 @@ func (m Model) setSidePaneW(w int) (tea.Model, tea.Cmd) {
 	prev := m.sidePaneW
 	m.sidePaneW = w
 	if w > 0 {
-		rightW := m.width - channelsWidth
+		rightW := m.width - m.sidebarWidth()
 		if rightW < 10 {
 			rightW = 10
 		}
@@ -1383,7 +1383,7 @@ func (m *Model) applyTextSelHighlight(pane focus, lines []string) {
 // screen row, width, height and y-offset. The title sits on the body's top row,
 // the viewport one below; the content begins one column past the left border.
 func (m *Model) messagesGeom() (x0, top, width, height, yoff int) {
-	return channelsWidth + 1, tabsHeight + 1, m.msgsView.Width(), m.msgsView.Height(), m.msgsView.YOffset()
+	return m.sidebarWidth() + 1, tabsHeight + 1, m.msgsView.Width(), m.msgsView.Height(), m.msgsView.YOffset()
 }
 
 // composerGeom returns the compose editor's on-screen geometry: x0 is its left
@@ -1411,14 +1411,14 @@ func (m *Model) composerGeom() (x0, top, width, height, yoff int) {
 	height = m.input.Height()
 	top = tabsHeight + bodyH - 1 - height
 	if m.threadOpen {
-		rightW := m.width - channelsWidth
+		rightW := m.width - m.sidebarWidth()
 		if rightW < 10 {
 			rightW = 10
 		}
 		msgsW := rightW - m.splitRightPane(rightW)
-		x0 = channelsWidth + msgsW + 1
+		x0 = m.sidebarWidth() + msgsW + 1
 	} else {
-		x0 = channelsWidth + 1
+		x0 = m.sidebarWidth() + 1
 	}
 	return x0, top, m.input.Width(), height, m.input.ScrollYOffset()
 }
@@ -1656,35 +1656,35 @@ func (m Model) dragComposerSel(x, y int) (tea.Model, tea.Cmd) {
 // of the messages pane (same horizontal split renderMessagesPane / viewContent
 // use when the thread is open).
 func (m *Model) threadGeom() (x0, top, width, height, yoff int) {
-	rightW := m.width - channelsWidth
+	rightW := m.width - m.sidebarWidth()
 	if rightW < 10 {
 		rightW = 10
 	}
 	msgsW := rightW - m.splitRightPane(rightW)
-	return channelsWidth + msgsW + 1, tabsHeight + 1, m.threadView.Width(), m.threadView.Height(), m.threadView.YOffset()
+	return m.sidebarWidth() + msgsW + 1, tabsHeight + 1, m.threadView.Width(), m.threadView.Height(), m.threadView.YOffset()
 }
 
 // refGeom mirrors threadGeom for the reference panel, which shares the same
 // right-side slot (only one of the thread sidebar and the panel is ever open).
 func (m *Model) refGeom() (x0, top, width, height, yoff int) {
-	rightW := m.width - channelsWidth
+	rightW := m.width - m.sidebarWidth()
 	if rightW < 10 {
 		rightW = 10
 	}
 	msgsW := rightW - m.splitRightPane(rightW)
-	return channelsWidth + msgsW + 1, tabsHeight + 1, m.refView.Width(), m.refView.Height(), m.refView.YOffset()
+	return m.sidebarWidth() + msgsW + 1, tabsHeight + 1, m.refView.Width(), m.refView.Height(), m.refView.YOffset()
 }
 
 // infoGeom mirrors refGeom for the channel-info panel, which shares the same
 // right-side slot (only one of the thread sidebar, reference and info panels is
 // ever open).
 func (m *Model) infoGeom() (x0, top, width, height, yoff int) {
-	rightW := m.width - channelsWidth
+	rightW := m.width - m.sidebarWidth()
 	if rightW < 10 {
 		rightW = 10
 	}
 	msgsW := rightW - m.splitRightPane(rightW)
-	return channelsWidth + msgsW + 1, tabsHeight + 1, m.infoView.Width(), m.infoView.Height(), m.infoView.YOffset()
+	return m.sidebarWidth() + msgsW + 1, tabsHeight + 1, m.infoView.Width(), m.infoView.Height(), m.infoView.YOffset()
 }
 
 // bodyHeight reproduces viewContent's body-height calculation (terminal height

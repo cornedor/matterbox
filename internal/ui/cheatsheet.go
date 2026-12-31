@@ -25,7 +25,7 @@ var keysSheetSections = []struct {
 	contexts []string
 	rows     func(m *Model) []keysSheetRow // alternative row source
 }{
-	{title: "Global", contexts: []string{"global:reading", "global:switcher-chord", "global:command-picker", "global:team-jump"}},
+	{title: "Global", contexts: []string{"global:reading", "global:switcher-chord", "global:command-picker", "global:toggle-sidebar", "global:team-jump"}},
 	// Sidebar nav comes straight from the routes so each direction is one row
 	// merging its arrow alias + vim key, honouring vim_nav (the global:nav
 	// context splits them and its bindings carry no descriptions).
@@ -125,10 +125,10 @@ func (m *Model) editorSheetRows() []keysSheetRow {
 		{"next / previous cell (inside a table)", []key.Binding{km.NextTableCell, km.PrevTableCell}},
 	}
 	// A key a global layer takes while composing never reaches the editor:
-	// ctrl+p always belongs to the switcher, and under vim_nav=global so do
+	// ctrl+p always belongs to the switcher, ctrl+b to the sidebar toggle, and under vim_nav=global so do
 	// ctrl+h/j/k/l — which is exactly why "reading" exists as an option. Don't
 	// advertise what won't happen; a row left with no keys drops out.
-	stolen := keySet([]key.Binding{m.keys.Switcher})
+	stolen := keySet([]key.Binding{m.keys.Switcher, m.keys.ToggleSidebar})
 	for _, r := range m.keys.navRoutes {
 		for _, k := range r.arrow.Keys() {
 			stolen[k] = true
