@@ -800,14 +800,15 @@ which is the app's own tested model of which bindings are live where.
 `focus:input`, `focus:messages`, `focus:ref`, `focus:search`, `focus:sql`,
 `focus:sqlresults`, `focus:teams`, `focus:thread`, `global:command-picker`,
 `global:nav`, `global:reading`, `global:switcher-chord`, `global:team-jump`,
-`modal:channel-form`, `modal:code-picker`, `modal:confirm`,
-`modal:delete-confirm`, `modal:diff-note`, `modal:diff-review`, `modal:game`,
-`modal:history`, `modal:image-preview`, `modal:jira-comment`,
-`modal:jira-picker`, `modal:jira-points`, `modal:kaomoji-picker`,
-`modal:key-debug`, `modal:keys-sheet`, `modal:open-picker`,
-`modal:poll-dialog`, `modal:reaction-picker`, `modal:saved-posts`,
-`modal:stl-view`, `modal:summary`, `modal:switcher`, `modal:template-picker`,
-`modal:text-popup`, `mode:filter`, `unknown`, `welcome`
+`global:toggle-sidebar`, `modal:channel-form`, `modal:code-picker`,
+`modal:confirm`, `modal:delete-confirm`, `modal:diff-note`,
+`modal:diff-review`, `modal:game`, `modal:history`, `modal:image-preview`,
+`modal:jira-comment`, `modal:jira-picker`, `modal:jira-points`,
+`modal:kaomoji-picker`, `modal:key-debug`, `modal:keys-sheet`,
+`modal:open-picker`, `modal:poll-dialog`, `modal:reaction-picker`,
+`modal:saved-posts`, `modal:stl-view`, `modal:summary`, `modal:switcher`,
+`modal:template-picker`, `modal:text-popup`, `mode:filter`, `unknown`,
+`welcome`
 
 ### Channel types
 
@@ -888,7 +889,7 @@ which is how a binding nobody uses becomes visible.
 `ref_diff`, `ref_jobs`, `ref_merge`, `refresh`, `reply_in_thread`, `right`,
 `search_all`, `search_here`, `select_down`, `select_left`, `select_right`,
 `select_up`, `send`, `sheet_remove`, `switcher`, `team_next`, `team_prev`,
-`top`, `undo`, `up`
+`toggle_sidebar`, `top`, `undo`, `up`
 
 ### Mouse targets
 
@@ -909,9 +910,9 @@ channel name, which is never sent.
 `feed_show_muted`, `gorillas`, `gorillas_hotseat`, `group_name`, `image_click`,
 `index_channel`, `join_channel`, `keys`, `kurve`, `kurve_hotseat`,
 `mark_unread_post`, `message_stats`, `rejoin_game`, `saved_messages`,
-`sidebar_all_channels`, `sidebar_unread_channels`, `start_group_dm`,
-`status_away`, `status_custom_clear`, `status_custom_set`, `status_dnd`,
-`status_offline`, `status_online`, `summarize`, `thread_follow`,
+`sidebar_all_channels`, `sidebar_toggle`, `sidebar_unread_channels`,
+`start_group_dm`, `status_away`, `status_custom_clear`, `status_custom_set`,
+`status_dnd`, `status_offline`, `status_online`, `summarize`, `thread_follow`,
 `thread_unfollow`, `typing_animation`, `view_profile`
 
 ### Slash commands

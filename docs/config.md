@@ -210,7 +210,7 @@ scrollable cheatsheet. The action ids, by layer:
 - **Navigation** — `team_prev`, `team_next`, `channel_prev`, `channel_next`,
   `goto_team`, `goto_dm`, `goto_feed`, `switcher`, `command_picker`,
   `load_team`, `move_team_left`, `move_team_right`
-- **Sidebar** — `filter`, `clear_filter`, `open_channel`, `mark_read`,
+- **Sidebar** — `toggle_sidebar`, `filter`, `clear_filter`, `open_channel`, `mark_read`,
   `channel_info`
 - **Messages** — `open_thread`, `reply_in_thread`, `goto_parent`, `edit_post`,
   `delete_post`, `react`, `collapse_message`, `close_thread`,

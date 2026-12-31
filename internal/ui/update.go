@@ -2469,6 +2469,12 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key.Matches(msg, m.keys.CommandPicker) {
 		return m.openCommandPicker()
 	}
+	// ctrl+b shows / hides the sidebar, the composer and the filter included.
+	// The virtual tabs have no sidebar, so there it stays the text inputs'
+	// character-left.
+	if key.Matches(msg, m.keys.ToggleSidebar) && !m.onVirtualTab() {
+		return m, m.setSidebarHidden(!m.sidebarHidden)
+	}
 
 	// Global sidebar navigation: the modifier-arrow aliases switch team (←/→)
 	// and channel (↑/↓) and open the target immediately from ANY focus —
@@ -2571,6 +2577,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// focus, so this works from any content pane on a channel/DM tab;
 		// the Search/Feed/SQL tabs have no channel list to filter.
 		if !m.onVirtualTab() {
+			// The filter box lives in the sidebar, so bring that back first.
+			if m.sidebarHidden {
+				m.setSidebarHidden(false)
+			}
 			m.filterMode = true
 			m.filter.SetValue(m.filterValue)
 			m.filter.Focus()
@@ -3759,7 +3769,7 @@ func (m *Model) wheelTargetAt(x, y int) wheelTarget {
 	if m.mouseBlocked() || y < tabsHeight || m.onFeedTab() || m.onSearchTab() || m.onSQLTab() {
 		return wheelNone
 	}
-	if x < channelsWidth {
+	if x < m.sidebarWidth() {
 		return wheelChannels
 	}
 	switch m.hitTest(x, y).zone {

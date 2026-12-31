@@ -636,7 +636,7 @@ func (m Model) allCommands() []switcherCommand {
 		contextual = append(contextual, prof)
 	}
 	if sidebar, ok := m.sidebarUnreadCommand(); ok {
-		contextual = append(contextual, sidebar)
+		contextual = append(contextual, sidebar, m.toggleSidebarCommand())
 	}
 	if feedMarkAll, ok := m.feedMarkAllCommand(); ok {
 		contextual = append(contextual, feedMarkAll)
@@ -721,6 +721,51 @@ func (m *Model) setSidebarUnreadOnly(on bool) tea.Cmd {
 	} else {
 		m.status = "sidebar: all channels"
 	}
+	return nil
+}
+
+// toggleSidebarCommand is the palette's twin of the toggle_sidebar key. Offered
+// alongside sidebarUnreadCommand, so only where there is a sidebar.
+func (m *Model) toggleSidebarCommand() switcherCommand {
+	desc := "hide the channel list"
+	if m.sidebarHidden {
+		desc = "show the channel list"
+	}
+	if k := helpKey(m.keys.ToggleSidebar); k != "" {
+		desc += " (" + k + ")"
+	}
+	return switcherCommand{
+		name: "Toggle sidebar",
+		tid:  "sidebar_toggle",
+		desc: desc,
+		run:  func(m *Model, _ string) tea.Cmd { return m.setSidebarHidden(!m.sidebarHidden) },
+	}
+}
+
+// sidebarWidth is the columns the sidebar takes up on a channel view: none
+// while it is hidden.
+func (m *Model) sidebarWidth() int {
+	if m.sidebarHidden {
+		return 0
+	}
+	return channelsWidth
+}
+
+// setSidebarHidden shows or hides the sidebar and re-flows the panes into the
+// width that leaves. Hiding drops a filter in progress: its input is part of
+// the sidebar, and would otherwise keep taking keys unseen.
+func (m *Model) setSidebarHidden(hidden bool) tea.Cmd {
+	m.sidebarHidden = hidden
+	if hidden && (m.filterMode || m.filterValue != "") {
+		m.filterMode = false
+		m.filterValue = ""
+		m.filter.SetValue("")
+		m.filter.Blur()
+		m.chanOff = 0
+		m.snapSidebarCursorToOpen()
+	}
+	m.clearTextSel() // its line numbers belong to the old wrap width
+	m.resizeMessagesViewport()
 	return nil
 }
 

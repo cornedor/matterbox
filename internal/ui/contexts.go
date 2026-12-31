@@ -68,6 +68,17 @@ func (m *Model) contentFocus() bool {
 	return false
 }
 
+// virtualTabFocus reports whether the focus is one only the virtual tabs use.
+// It stands in for onVirtualTab in the table, whose audits probe bare models
+// that have a focus but no tabs.
+func (m *Model) virtualTabFocus() bool {
+	switch m.focus {
+	case focusSearch, focusFeed, focusSQL, focusSQLResults, focusTeams:
+		return true
+	}
+	return false
+}
+
 // inModal reports whether any of the fully-modal overlays is up. Used by the
 // pass-through globals' active predicates so the table's reachability matches
 // handleKey (which returns at the modal before ever reaching them).
@@ -418,6 +429,15 @@ var keyContexts = []keyContext{
 		name:   "global:command-picker",
 		active: func(m *Model) bool { return !m.inModal() },
 		claims: func(m *Model) []key.Binding { return []key.Binding{m.keys.CommandPicker} },
+	},
+	{
+		// ctrl+b shows / hides the sidebar from anywhere a sidebar exists, the
+		// composer included.
+		name:   "global:toggle-sidebar",
+		active: func(m *Model) bool { return !m.inModal() && !m.virtualTabFocus() },
+		claims: func(m *Model) []key.Binding { return []key.Binding{m.keys.ToggleSidebar} },
+		// The composer loses its emacs character-left; plain ← does the same.
+		shadows: []string{"ctrl+b"},
 	},
 	{
 		// alt+1…9 jumps to a team from ANY focus, the composer included: no
