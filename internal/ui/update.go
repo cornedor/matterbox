@@ -773,7 +773,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.postIdx >= 0 && m.postIdx < len(m.posts) {
 			selID = m.posts[m.postIdx].Id
 		}
-		wasAtBottom := m.postIdx >= len(m.posts)-1
+		wasAtBottom := m.selAtTail()
 		m.posts = mergePostsByTime(m.posts, msg.posts)
 		switch {
 		case wasAtBottom:
@@ -1729,7 +1729,7 @@ func (m *Model) applyPosted(ev *model.WebSocketEvent) tea.Cmd {
 			// conversation and shouldn't have to scroll to see what just came
 			// in. Answered before the append, from the previous layout.
 			viewAtBottom := m.msgsViewAtBottom()
-			wasAtBottom := m.postIdx >= len(m.posts)-1
+			wasAtBottom := m.selAtTail()
 			m.posts = append(m.posts, p)
 			if viewAtBottom {
 				m.msgsFollowTail = true
@@ -4246,7 +4246,7 @@ func (m *Model) gotoPrevOwnMessage() bool {
 	for {
 		for i := start - 1; i >= 0; i-- {
 			p := m.posts[i]
-			if p.DeleteAt == 0 && p.UserId == m.me.Id {
+			if p.DeleteAt == 0 && p.UserId == m.me.Id && !m.postHidden(p) {
 				m.postIdx = i
 				m.anchorSelOnLand(-1)
 				return true
@@ -4286,8 +4286,8 @@ func (m Model) handleMessagesKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.renderMessages()
 			return m, settle
 		}
-		if m.postIdx > 0 {
-			m.postIdx--
+		if prev := m.nextVisiblePost(m.postIdx, -1); prev >= 0 {
+			m.postIdx = prev
 			m.anchorSelOnLand(-1)
 			m.renderMessages()
 			return m, settle
@@ -4331,8 +4331,8 @@ func (m Model) handleMessagesKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.renderMessages()
 			return m, settle
 		}
-		if m.postIdx < len(m.posts)-1 {
-			m.postIdx++
+		if next := m.nextVisiblePost(m.postIdx, 1); next >= 0 {
+			m.postIdx = next
 			m.anchorSelOnLand(1)
 			m.renderMessages()
 			return m, settle

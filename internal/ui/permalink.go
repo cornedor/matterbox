@@ -108,6 +108,7 @@ func (m Model) openChannelAtPost(ch *model.Channel, postID string) (tea.Model, t
 			// enterChannel so the pane can't desync from openChannelID.
 			draftCmd := m.enterChannel(ch.Id, "permalink")
 			m.posts = around
+			m.hideRevealID = postID
 			m.postIdx = len(around) - 1
 			for i, p := range around {
 				if p.Id == postID {

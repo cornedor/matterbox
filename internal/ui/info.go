@@ -880,6 +880,7 @@ func (m Model) jumpToChannelPost(channelID, postID string) (tea.Model, tea.Cmd) 
 	if channelID == m.openChannelID {
 		for i, p := range m.posts {
 			if p.Id == postID {
+				m.hideRevealID = postID
 				m.selectPostAt(i)
 				m.renderMessages()
 				return m, nil
@@ -898,6 +899,7 @@ func (m Model) jumpToChannelPost(channelID, postID string) (tea.Model, tea.Cmd) 
 				draftCmd = m.enterChannel(channelID, "permalink")
 			}
 			m.posts = around
+			m.hideRevealID = postID
 			m.postIdx = len(around) - 1
 			for i, p := range around {
 				if p.Id == postID {
